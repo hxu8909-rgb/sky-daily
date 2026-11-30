@@ -397,91 +397,303 @@ def download_seasonal_image(img_url, out_dir):
         return "assets/seasonal.png" if ext == ".png" else "assets/seasonal.jpg"
 
 
+# 当前季节；换季时改这里（同时检查下面的 EXTRA_EVENTS）。
+SEASON = "珍珠季"
+
+# 手动补充的活动（文章里没有的）。换季或活动结束时更新这里。
+# 每个条目：title 标题；start/end 为 "YYYY-MM-DD" 或 None（None 表示不限制）；
+# note_upcoming 开始前的描述；note_ongoing 进行中的描述。
+# 渲染顺序：常驻条目（无起止日期，如当前季节）在最前，文章里的活动在中间，
+# 有起止日期的条目在最后；end 过了的条目自动隐藏。
+EXTRA_EVENTS = [
+    {"title": SEASON, "start": None, "end": None,
+     "note_upcoming": "",
+     "note_ongoing": "当前季节进行中，季节蜡烛按上方位置每日刷新。"},
+    {"title": "时装节", "start": "2026-12-03", "end": "2026-12-16",
+     "note_upcoming": "12月3日 – 12月16日 · 还没开始，先攒蜡烛。",
+     "note_ongoing": "12月3日 – 12月16日 · 进行中。"},
+]
+
+# 内联 SVG 图标（不用 emoji，不用外部图片）。
+ICON_TASKS = """<svg viewBox="0 0 24 24" fill="none" stroke="#1f6feb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>"""
+ICON_SEASONAL = """<svg viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5c1.8 2.6 3.5 4.4 3.5 7a3.5 3.5 0 1 1-7 0c0-2.6 1.7-4.4 3.5-7z"/><path d="M9.5 21h5"/></svg>"""
+ICON_BIG = """<svg viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>"""
+ICON_EVENTS = """<svg viewBox="0 0 24 24" fill="none" stroke="#1f6feb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>"""
+ICON_SHARD = """<svg viewBox="0 0 24 24" fill="none" stroke="#c0392b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L18 8.5 12 21.5 6 8.5z"/><path d="M6 8.5h12"/></svg>"""
+
+
+def task_description(task):
+    """给一条每日任务配一句说明。只做安全的模式匹配，绝不编造细节。"""
+    m = re.search(r"在(.+?)和先祖玩耍（(.+?)）", task)
+    if m:
+        return f"{m.group(2)}，位置在{m.group(1)}。"
+    if "做个动作" in task or "做动作" in task:
+        return "对一位朋友使用任意动作即可完成。"
+    m = re.search(r"收集(\d+)点(烛火|烛光)", task)
+    if m:
+        return f"任意地图收集烛火，累计满 {m.group(1)} 点即可。"
+    if "击掌" in task:
+        return "和一位朋友完成击掌互动即可。"
+    return ""
+
+
+def _parse_date_str(date_str):
+    """从 "2026年11月30日 星期一 · 国服" 里拆出 (年, 月, 日, 星期, date 对象)。
+    解析失败时用北京时间今天，并把整串当作显示日期。"""
+    m = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日\s+(\S+)", date_str or "")
+    if m:
+        y, mo, d, wd = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+        try:
+            today = datetime(y, mo, d).date()
+        except ValueError:
+            today = beijing_today()
+        return y, mo, d, wd, today
+    today = beijing_today()
+    return today.year, today.month, today.day, WEEKDAYS[today.weekday()], today
+
+
+def _parse_article_event(text, today):
+    """解析文章里的一条活动。标题取第一个 '，' 之前（'：' 换成 ' · '），
+    其余是描述；只有提到'即将'或未来开始日期时才标'即将开始'。"""
+    if "，" in text:
+        title, desc = text.split("，", 1)
+    else:
+        title, desc = text, ""
+    title = title.replace("：", " · ")
+    status = "进行中"
+    if "即将" in text:
+        status = "即将开始"
+    else:
+        m = re.search(r"(\d+)月(\d+)日开始", text)
+        if m and (int(m.group(1)), int(m.group(2))) > (today.month, today.day):
+            status = "即将开始"
+    return title, desc, status
+
+
+def _extra_event_rows(today):
+    """返回 (常驻条目, 有起止日期的条目)，每项是 (标题, 描述, 状态)。
+    end 已过的条目不返回。"""
+    always, dated = [], []
+    for e in EXTRA_EVENTS:
+        start, end = e.get("start"), e.get("end")
+        if end and today > datetime.strptime(end, "%Y-%m-%d").date():
+            continue
+        if start and today < datetime.strptime(start, "%Y-%m-%d").date():
+            row = (e["title"], e.get("note_upcoming", ""), "即将开始")
+        else:
+            row = (e["title"], e.get("note_ongoing", ""), "进行中")
+        (dated if (start or end) else always).append(row)
+    return always, dated
+
+
+def _event_row(title, desc, status):
+    dot = "dot-green" if status == "进行中" else "dot-orange"
+    pill = "status-ongoing" if status == "进行中" else "status-upcoming"
+    desc_html = f'\n    <p class="event-desc">{desc}</p>' if desc else ""
+    return (
+        '  <div class="event">\n'
+        '    <div class="event-top">\n'
+        f'      <span class="dot {dot}"></span>\n'
+        f'      <p class="event-title">{title}</p>\n'
+        f'      <span class="status-pill {pill}">{status}</span>\n'
+        "    </div>"
+        f"{desc_html}\n"
+        "  </div>"
+    )
+
+
 CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f2f7f4; color: #22302a; line-height: 1.7; padding: 20px 16px 32px; }
-  .card { max-width: 560px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 22px 20px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
-  h1 { font-size: 22px; text-align: center; margin-bottom: 4px; }
-  .date { text-align: center; color: #7a8a82; font-size: 14px; margin-bottom: 18px; }
-  h2 { font-size: 16px; margin: 18px 0 6px; padding-left: 10px; border-left: 4px solid #7fc8a9; }
-  ul { padding-left: 22px; }
-  li { margin: 4px 0; }
-  .foot { text-align: center; color: #9aa8a1; font-size: 12px; margin-top: 20px; }
-  .seasonal-img { width: 100%; border-radius: 10px; margin-top: 8px; display: block; }"""
-
-NOTE_CSS = """
-  .note { color: #7a8a82; font-size: 13px; margin-top: 4px; }"""
-
-CSS_WITH_NOTE = CSS + NOTE_CSS
-
-
-def _li(items):
-    return "\n".join(f"    <li>{x}</li>" for x in items)
+  body { font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; background: #eef3f7; color: #1f2a37; line-height: 1.6; padding-bottom: 36px; }
+  a { color: #1f6feb; text-decoration: none; }
+  .hero { height: 180px; background:
+    radial-gradient(ellipse 55% 45% at 22% 28%, rgba(255,255,255,0.95), rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse 45% 38% at 76% 18%, rgba(255,255,255,0.85), rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse 70% 55% at 50% 95%, rgba(255,255,255,0.45), rgba(255,255,255,0) 70%),
+    linear-gradient(180deg, #a9c9e9 0%, #cfdff0 34%, #fdeec9 68%, #f6c48c 100%); }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 16px; }
+  .card { background: #fff; border-radius: 20px; padding: 22px 20px; box-shadow: 0 2px 14px rgba(30,60,90,0.07); margin-top: 16px; }
+  .date-card { margin-top: -56px; position: relative; z-index: 1; text-align: center; }
+  .date-big { font-size: 28px; font-weight: 700; line-height: 1.3; }
+  .date-sub { color: #7a8a99; font-size: 15px; margin-top: 2px; }
+  .badges { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 14px; }
+  .badge { display: inline-block; font-size: 13px; font-weight: 600; border-radius: 999px; padding: 4px 14px; }
+  .badge-server { background: #e8f1fb; color: #1f6feb; }
+  .badge-updated { background: #e6f6ec; color: #1e7d46; }
+  .badge-updated .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #22a06b; margin-right: 6px; vertical-align: 1px; }
+  .badge-pending { background: #fdf0dd; color: #b45309; }
+  .badge-pending .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e8820e; margin-right: 6px; vertical-align: 1px; }
+  .dash { border: none; border-top: 1px dashed #dbe4ec; margin: 18px 0 14px; }
+  .date-note { color: #7a8a99; font-size: 13px; text-align: left; line-height: 1.7; }
+  .nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .nav a { background: #fff; border: 1px solid #e2e8f0; color: #1f2a37; border-radius: 999px; padding: 8px 18px; font-size: 14px; font-weight: 600; box-shadow: 0 1px 4px rgba(30,60,90,0.05); }
+  .sec-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 6px; }
+  .icon { flex: none; width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+  .icon svg { width: 24px; height: 24px; }
+  .icon-blue { background: #e8f1fb; }
+  .icon-amber { background: #fdf0dd; }
+  .icon-red { background: #fdecea; }
+  .sec-head h2 { font-size: 19px; line-height: 1.3; }
+  .sec-head .sub { color: #8a97a5; font-size: 13px; margin-top: 2px; }
+  .big { font-size: 24px; font-weight: 700; margin-top: 10px; }
+  .desc { color: #5b6b7c; font-size: 14px; margin-top: 4px; line-height: 1.7; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { background: #f1f5f9; border: 1px solid #e2e8f0; color: #1f2a37; border-radius: 999px; padding: 6px 14px; font-size: 14px; }
+  .seasonal-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
+  .note { color: #8a97a5; font-size: 13px; margin-top: 10px; }
+  .task { display: flex; gap: 12px; padding: 14px 0; }
+  .task + .task { border-top: 1px solid #edf1f5; }
+  .num { flex: none; width: 28px; height: 28px; border-radius: 50%; background: #1f2a37; color: #fff; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+  .task-title { font-size: 16px; font-weight: 700; }
+  .task-desc { color: #7a8a99; font-size: 13px; margin-top: 2px; line-height: 1.6; }
+  .empty { color: #8a97a5; font-size: 15px; padding: 10px 0 4px; }
+  .event { padding: 14px 0; }
+  .event + .event { border-top: 1px solid #edf1f5; }
+  .event-top { display: flex; align-items: center; gap: 10px; }
+  .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+  .dot-green { background: #22a06b; }
+  .dot-orange { background: #e8820e; }
+  .event-title { flex: 1; font-size: 16px; font-weight: 700; }
+  .status-pill { flex: none; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 3px 12px; }
+  .status-ongoing { background: #e6f6ec; color: #1e7d46; }
+  .status-upcoming { background: #fdf0dd; color: #b45309; }
+  .event-desc { color: #7a8a99; font-size: 13px; margin: 6px 0 0 20px; line-height: 1.6; }
+  .foot { text-align: center; color: #8a97a5; font-size: 13px; margin-top: 28px; line-height: 1.9; }
+  .foot b { color: #5b6b7c; font-size: 15px; }"""
 
 
 def render_html(data, date_str, source_url=None, seasonal_img=None):
     tasks = data.get("tasks")
     seasonal_map = data.get("seasonal_map")
-    seasonal_spots = data.get("seasonal_spots")
+    seasonal_spots = data.get("seasonal_spots") or []
     big = data.get("big_candles")
     shard = data.get("shard")
     events = data.get("events") or []
 
+    y, mo, d, wd, today = _parse_date_str(date_str)
+    date_big = f"{mo}月{d}日 · {wd}"
+    date_full = f"{y}年{mo}月{d}日"
+    footer_date = f"数据日期：{date_full}（{wd}）"
+    # 有真实数据才算今日已更新；全是待更新时显示待更新，避免误导
+    if tasks or seasonal_map or big:
+        status_badge = '<span class="badge badge-updated"><span class="dot"></span>今日已更新</span>'
+    else:
+        status_badge = '<span class="badge badge-pending"><span class="dot"></span>待更新</span>'
+
     # 每日任务
     if tasks:
-        tasks_html = "  <ul>\n" + _li(tasks) + "\n  </ul>"
+        tasks_sub = f"共 {len(tasks)} 条 · 做完即止"
+        parts = []
+        for i, t in enumerate(tasks, 1):
+            desc = task_description(t)
+            desc_html = f'\n      <p class="task-desc">{desc}</p>' if desc else ""
+            parts.append(
+                '  <div class="task">\n'
+                f'    <span class="num">{i}</span>\n'
+                '    <div>\n'
+                f'      <p class="task-title">{t}</p>{desc_html}\n'
+                "    </div>\n"
+                "  </div>"
+            )
+        tasks_html = "\n".join(parts)
     else:
-        tasks_html = "  <ul>\n    <li>待更新</li>\n  </ul>"
+        tasks_sub = "待更新"
+        tasks_html = '  <p class="empty">待更新</p>'
 
     # 季节蜡烛（有详细位置就逐条列，没有就只写地图）
+    seasonal_sub = f"{SEASON} · 每日轮换一张图"
     if seasonal_map:
         if seasonal_spots:
-            seasonal_html = "  <ul>\n" + _li(
-                [f"{seasonal_map}：{s}" for s in seasonal_spots]
-            ) + "\n  </ul>"
+            seasonal_desc = (
+                f"今天的季节蜡烛都在{seasonal_map}，共 {len(seasonal_spots)} 处，"
+                "按下面位置依次收集即可。"
+            )
+            chips = "\n".join(f'    <span class="chip">{s}</span>' for s in seasonal_spots)
+            spots_html = f'\n  <div class="chips">\n{chips}\n  </div>'
         else:
-            seasonal_html = f"  <ul>\n    <li>{seasonal_map}</li>\n  </ul>"
-    else:
-        seasonal_html = "  <ul>\n    <li>待更新</li>\n  </ul>"
-    seasonal_note = ""
-    if source_url:
-        seasonal_note = (
-            f'  <p class="note">季蜡详细位置图见'
-            f'<a href="{source_url}" target="_blank" rel="noopener">九游今日攻略</a></p>'
+            seasonal_desc = f"今天的季节蜡烛都在{seasonal_map}。"
+            spots_html = ""
+        seasonal_html = (
+            f'  <p class="big">{seasonal_map}</p>\n'
+            f'  <p class="desc">{seasonal_desc}</p>'
+            f"{spots_html}"
         )
+    else:
+        seasonal_html = '  <p class="empty">待更新</p>'
     seasonal_img_html = ""
     if seasonal_img:
         seasonal_img_html = (
-            f'  <img class="seasonal-img" src="{seasonal_img}" alt="今日季节蜡烛位置">\n'
+            f'\n  <img class="seasonal-img" src="{seasonal_img}" alt="今日季节蜡烛位置">'
+        )
+    seasonal_note = ""
+    if source_url:
+        seasonal_note = (
+            '\n  <p class="note">季蜡详细位置图见'
+            f'<a href="{source_url}" target="_blank" rel="noopener">九游今日攻略</a></p>'
         )
 
-    # 大蜡烛
-    if big:
-        if big.get("is_full"):
-            big_html = "  <ul><li>全图大蜡烛</li></ul>"
+    # 大蜡烛：全图只在 is_full 时写，否则只列地图
+    if big and (big.get("maps") or big.get("is_full")):
+        is_full = big.get("is_full")
+        maps = big.get("maps") or []
+        if is_full:
+            big_sub = "今天有 · 全图都有"
+            big_name = "全图大蜡烛"
+            big_desc = "今天全图都有大蜡烛，跑图时顺路收掉即可。"
         else:
-            big_html = f"  <ul><li>{'、'.join(big['maps'])}</li></ul>"
+            big_sub = "今天有 · 在以下地图"
+            big_name = "、".join(maps)
+            big_desc = f"今天的大蜡烛在{big_name}，跑图时顺路收掉即可。"
+        chips = "\n".join(f'    <span class="chip">{m}</span>' for m in maps)
+        chips_html = f'\n  <div class="chips">\n{chips}\n  </div>' if maps else ""
+        big_html = (
+            f'  <p class="big">{big_name}</p>\n'
+            f'  <p class="desc">{big_desc}</p>'
+            f"{chips_html}"
+        )
     else:
-        big_html = "  <ul>\n    <li>待更新</li>\n  </ul>"
+        big_sub = "待更新"
+        big_html = '  <p class="empty">待更新</p>'
 
     # 红石：没有就不写；解析失败写待更新
     shard_html = ""
-    if isinstance(shard, dict):
+    if isinstance(shard, dict) or shard == "UNKNOWN":
+        if isinstance(shard, dict):
+            times = shard.get("times") or []
+            times_chips = "\n".join(f'    <span class="chip">{t}</span>' for t in times)
+            times_html = f'\n  <div class="chips">\n{times_chips}\n  </div>' if times else ""
+            shard_body = (
+                f'  <p class="big">{shard.get("location", "")}</p>{times_html}'
+            )
+        else:
+            shard_body = '  <p class="empty">待更新</p>'
         shard_html = (
-            "\n  <h2>红石</h2>\n  <ul>\n"
-            f"    <li>{shard['location']}</li>\n"
-            f"    <li>{'、'.join(shard['times'])}</li>\n"
-            "  </ul>\n"
+            '\n  <section class="card" id="shard">\n'
+            '    <div class="sec-head">\n'
+            f'      <span class="icon icon-red">{ICON_SHARD}</span>\n'
+            '      <div>\n'
+            '        <h2>红石</h2>\n'
+            '        <p class="sub">落石提醒</p>\n'
+            '      </div>\n'
+            '    </div>\n'
+            f"{shard_body}\n"
+            '  </section>'
         )
-    elif shard == "UNKNOWN":
-        shard_html = "\n  <h2>红石</h2>\n  <ul>\n    <li>待更新</li>\n  </ul>\n"
 
-    # 活动
-    if events:
-        events_html = "  <ul>\n" + _li(events) + "\n  </ul>"
+    # 活动：常驻条目在前，文章里的活动在中间，有起止日期的条目在最后
+    always_extra, dated_extra = _extra_event_rows(today)
+    event_rows = []
+    for title, desc, status in always_extra:
+        event_rows.append(_event_row(title, desc, status))
+    for ev in events:
+        title, desc, status = _parse_article_event(ev, today)
+        event_rows.append(_event_row(title, desc, status))
+    for title, desc, status in dated_extra:
+        event_rows.append(_event_row(title, desc, status))
+    if event_rows:
+        events_html = "\n".join(event_rows)
     else:
-        events_html = "  <ul>\n    <li>待更新</li>\n  </ul>"
+        events_html = '  <p class="empty">待更新</p>'
 
-    css = CSS_WITH_NOTE if source_url else CSS
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -489,27 +701,75 @@ def render_html(data, date_str, source_url=None, seasonal_img=None):
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sky 每日情报</title>
 <style>
-{css}
+{CSS}
 </style>
 </head>
 <body>
-<div class="card">
-  <h1>Sky 每日情报</h1>
-  <p class="date">{date_str}</p>
+<div class="hero"></div>
+<div class="wrap">
+  <div class="card date-card">
+    <p class="date-big">{date_big}</p>
+    <p class="date-sub">Sky 每日情报</p>
+    <div class="badges">
+      <span class="badge badge-server">国服</span>
+      {status_badge}
+    </div>
+    <hr class="dash">
+    <p class="date-note">{date_full} · 每天早上更新一次，打开这个链接就是当天最新的一份，不用重新发链接。</p>
+  </div>
 
-  <h2>每日任务</h2>
+  <nav class="nav">
+    <a href="#tasks">每日任务</a>
+    <a href="#seasonal">季节蜡烛</a>
+    <a href="#big">大蜡烛</a>
+    <a href="#events">活动</a>
+  </nav>
+
+  <section class="card" id="tasks">
+    <div class="sec-head">
+      <span class="icon icon-blue">{ICON_TASKS}</span>
+      <div>
+        <h2>每日任务</h2>
+        <p class="sub">{tasks_sub}</p>
+      </div>
+    </div>
 {tasks_html}
+  </section>
 
-  <h2>季节蜡烛</h2>
-{seasonal_html}
-{seasonal_img_html}{seasonal_note}
-  <h2>大蜡烛</h2>
+  <section class="card" id="seasonal">
+    <div class="sec-head">
+      <span class="icon icon-amber">{ICON_SEASONAL}</span>
+      <div>
+        <h2>季节蜡烛</h2>
+        <p class="sub">{seasonal_sub}</p>
+      </div>
+    </div>
+{seasonal_html}{seasonal_img_html}{seasonal_note}
+  </section>
+
+  <section class="card" id="big">
+    <div class="sec-head">
+      <span class="icon icon-amber">{ICON_BIG}</span>
+      <div>
+        <h2>大蜡烛</h2>
+        <p class="sub">{big_sub}</p>
+      </div>
+    </div>
 {big_html}
+  </section>
 {shard_html}
-  <h2>活动</h2>
+  <section class="card" id="events">
+    <div class="sec-head">
+      <span class="icon icon-blue">{ICON_EVENTS}</span>
+      <div>
+        <h2>活动</h2>
+        <p class="sub">进行中与即将开始</p>
+      </div>
+    </div>
 {events_html}
+  </section>
 
-  <p class="foot">每天早上更新一次</p>
+  <p class="foot"><b>Sky 每日情报 · 国服</b><br>每天早上更新 · 链接不变，刷新即可看到最新一天<br>{footer_date}</p>
 </div>
 </body>
 </html>
