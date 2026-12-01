@@ -6,11 +6,18 @@
   备源：00:00 系列 光·遇【M.D每日任务】季蜡·大蜡·落石点·复刻信息（北京时间 00:00 发布）
 发现方式：九游光遇新闻列表 https://www.9game.cn/skygy/news-9-1/（第 1 页找不到就翻第 2 页），
 按标题里的当天日期匹配。两个系列内容一致，任选其一即可。
+备选来源：荣耀社区光·遇板块（forumid-171），只在九游没有当天文章时用；
+  板块页直接列出帖子标题+作者，找标题是《光·遇》M.D每日任务攻略的帖子
+  （约北京时间 11:23 发布，内容和九游同一篇，也有季蜡位置图）。
 
-解析不到的字段一律写“待更新”，绝不编造。红石只在性质为红石时才显示；
-当天无落石时不写红石一节。季节蜡烛的 4 个详细位置点在来源文章里只有图片，
+解析不到的字段一律写“待更新”，绝不编造。红石和黑石都显示（黑石用灰色卡片）；
+当天无落石时不写落石一节。季节蜡烛的 4 个详细位置点在来源文章里只有图片，
 文本解析不到，所以把那张位置图下载下来附在页面上（assets/seasonal.jpg，
-下载失败时只写地图并附原文链接）。00:00 系列文章没有配图，图片只在 GM 系列有。
+下载失败时只写地图并附原文链接）。落石小节后也有一张位置图，同样下载下来
+附在落石卡片里（assets/shard.jpg）；没有图或下载失败时卡片只显示文字。
+国服落石还有一份提前排期（netease_shard_for_date）：文章没出或文章没给落石时
+用排期补上；排期没有图，卡片只显示文字。00:00 系列文章没有配图，
+图片只在 GM 系列（和荣耀帖子）有。
 图片直连九游 CDN（cdn.9game.cn）有时连不上，失败时改走 images.weserv.nl 代理再试。
 
 用法：
@@ -23,7 +30,7 @@
   python fetch_daily.py --parse-file tests/article_gm_1130.txt
       只解析一篇已保存的文章文本并打印 JSON（解析测试，不联网）。
   python fetch_daily.py --article-url https://www.9game.cn/skygy/12238149.html
-      直接解析指定文章（手动指定来源时用）。
+      直接解析指定文章（手动指定来源时用；荣耀帖子 URL 也可以）。
 """
 
 import argparse
@@ -32,7 +39,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import quote, urljoin
 from zoneinfo import ZoneInfo
 
@@ -43,6 +50,11 @@ NEWS_LIST_URLS = [
     "https://www.9game.cn/skygy/news-9-1/",
     "https://www.9game.cn/skygy/news-9-2/",
 ]
+# 荣耀社区（备选来源，只在九游没有当天文章时用）。光·遇板块 forumid-171，
+# 板块页是服务端渲染的，直接能列出帖子标题+作者+发布时间。
+HONOR_PLATE_URL = "https://community-cn.honor.com/cngm/game/forumplate/forumId-171"
+HONOR_BASE = "https://community-cn.honor.com"
+HONOR_AUTHOR = "网易游戏小管家"  # 每日攻略的发布者（转载自游离今天翻车了吗）
 UA = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -139,6 +151,71 @@ def discover_article(m, d):
     return None, None
 
 
+def discover_honor_article(m, d):
+    """从荣耀社区光·遇板块（forumid-171）找今天的攻略帖子。
+    板块页是服务端渲染的，帖子标题+作者+发布时间都在 HTML 里。
+    只认标题里日期是今天的《光·遇》M.D每日任务攻略，优先网易游戏小管家发的。
+    找不到（还没发）返回 None。"""
+    pat = re.compile(rf"《光·遇》{m}\.{d}每日任务攻略")
+    try:
+        html = fetch(HONOR_PLATE_URL)
+    except RuntimeError as e:
+        log(f"荣耀板块页抓取失败：{e}")
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    fallback_url = None
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        if "topicdetail/topicid-" not in href:
+            continue
+        title = (a.get_text() or "").strip()
+        if not title or not pat.search(title):
+            continue
+        url = urljoin(HONOR_BASE, href)
+        if HONOR_AUTHOR in title:
+            return url
+        if fallback_url is None:
+            fallback_url = url
+    return fallback_url
+
+
+def honor_article_text(html):
+    """荣耀文章正文：只取 div.topic-content 里的文字，避免混进评论区和侧栏。
+    找不到容器时退回通用提取。"""
+    soup = BeautifulSoup(html, "html.parser")
+    container = soup.find("div", class_="topic-content")
+    if container is not None:
+        text = container.get_text("\n")
+        lines = [ln.strip() for ln in text.splitlines()]
+        lines = [ln for ln in lines if ln]
+        return "\n".join(lines)
+    return article_text(html)
+
+
+def honor_publish_date(html):
+    """荣耀文章的发布时间（页面里第一个 YYYY-MM-DD HH:MM:SS），返回 (年, 月, 日)。
+    找不到返回 None。"""
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})\s+\d{1,2}:\d{2}:\d{2}", html)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return None
+
+
+def _parse_honor_article(url, today):
+    """抓一篇荣耀文章并解析。发布日期不是今天就弃用。
+    返回 (data, html)，失败时 data 为 None。"""
+    html = fetch(url)
+    pub = honor_publish_date(html)
+    if pub is not None and pub != (today.year, today.month, today.day):
+        log(f"荣耀文章发布日期 {pub} 不是今天，弃用")
+        return None, html
+    if pub is None:
+        log("荣耀文章里没找到发布时间，只按标题日期信任")
+    text = honor_article_text(html)
+    data = parse_article_text(text, today)
+    return data, html
+
+
 def article_text(html):
     soup = BeautifulSoup(html, "html.parser")
     text = soup.get_text("\n")
@@ -184,7 +261,7 @@ def clean(s):
 
 
 def parse_shard(section):
-    """返回：None=今天无落石（不写红石一节）；dict=红石；"UNKNOWN"=解析失败。"""
+    """返回：None=今天无落石；dict=红石或黑石；"UNKNOWN"=解析失败。"""
     if section is None:
         return "UNKNOWN"
     if "今日无落石" in section:
@@ -192,14 +269,68 @@ def parse_shard(section):
     loc_m = re.search(r"位置[:：]\s*([^，,。\n]{1,20})", section)
     kind_m = re.search(r"性质[:：]\s*(红石|黑石)", section)
     times = re.findall(r"(\d{1,2}:\d{2})\s*[-~–—]\s*(\d{1,2}:\d{2})", section)
-    if kind_m and kind_m.group(1) == "黑石":
-        log("今天是黑石落石，按页面规则不显示红石一节")
-        return None
-    if kind_m and kind_m.group(1) == "红石" and loc_m and times:
+    if kind_m and kind_m.group(1) in ("红石", "黑石") and loc_m and times:
         location = clean(loc_m.group(1))
         time_list = [f"{a}–{b}" for a, b in times]
-        return {"location": location, "kind": "红石", "times": time_list}
+        return {"location": location, "kind": kind_m.group(1), "times": time_list}
     return "UNKNOWN"
+
+
+# ---- 国服落石提前排期（不用等每天的文章）----
+# 规则（Fandom NetEase / TapTap 国服规律，已用 2026-11-20、11-27、11-29、
+# 11-30 四天的九游/荣耀国服每日文章逐字段核对：类型和时间全部一致）：
+#   上半月（1-15 日）：黑石在周二；红石在周六、周日；周一、三、四、五无落石。
+#   下半月（16-31 日）：黑石在周三；红石在周五、周日；周一、二、四、六无落石。
+#   每天三波，时间均为北京时间。
+# 地图轮换：暮土 -> 禁阁 -> 雨林 -> 霞谷 -> 云野，每月从头开始，
+#   每月第一个落石日是暮土，之后每过一个落石日进一位（不按日历天数）。
+# 注意：tholeskygl 的 12 月排期图（Instagram/Facebook）是国际服的，
+#   和国服规则大面积对不上，绝不能用。
+# 具体落点只知道 2026-12-01 一个（暮土破碎神庙），其余日期只写地图名，
+# 等每天的文章确认具体落点。
+NETEASE_REALM_CYCLE = ["暮土", "禁阁", "雨林", "霞谷", "云野"]
+# weekday()：周一=0 … 周日=6。值是 (kind, [(开始, 结束), ...])。
+_NETEASE_FIRST_HALF = {  # 1-15 日
+    1: ("黑石", [("09:08", "10:00"), ("14:08", "15:00"), ("19:08", "20:00")]),  # 周二
+    5: ("红石", [("10:08", "11:00"), ("14:08", "15:00"), ("22:08", "23:00")]),  # 周六
+    6: ("红石", [("07:08", "08:00"), ("13:08", "14:00"), ("19:08", "20:00")]),  # 周日
+}
+_NETEASE_SECOND_HALF = {  # 16-31 日
+    2: ("黑石", [("09:08", "10:00"), ("15:08", "16:00"), ("21:08", "22:00")]),  # 周三
+    4: ("红石", [("11:08", "12:00"), ("17:08", "18:00"), ("23:08", "24:00")]),  # 周五
+    6: ("红石", [("07:08", "08:00"), ("13:08", "14:00"), ("19:08", "20:00")]),  # 周日
+}
+
+
+def netease_shard_for_date(d):
+    """国服提前落石排期。d 是 datetime.date。
+    返回 None=当天无落石；dict=落石，格式和 parse_shard 一致
+    （{"location": ..., "kind": "红石"|"黑石", "times": ["07:08–08:00", ...]}，
+    时间里的连接符是 en dash，和 parse_shard 的格式一致）。
+    地图只写中文名；只有 2026-12-01 知道具体落点（暮土破碎神庙）。"""
+    table = _NETEASE_FIRST_HALF if d.day <= 15 else _NETEASE_SECOND_HALF
+    entry = table.get(d.weekday())
+    if entry is None:
+        return None
+    kind, windows = entry
+    # 数本月到今天为止的落石日，定地图（每月第一个落石日是暮土）
+    count = 0
+    cur = d.replace(day=1)
+    while cur <= d:
+        t = _NETEASE_FIRST_HALF if cur.day <= 15 else _NETEASE_SECOND_HALF
+        if cur.weekday() in t:
+            count += 1
+        cur += timedelta(days=1)
+    realm = NETEASE_REALM_CYCLE[(count - 1) % len(NETEASE_REALM_CYCLE)]
+    if (d.year, d.month, d.day) == (2026, 12, 1):
+        location = "暮土破碎神庙"
+    else:
+        location = realm
+    return {
+        "location": location,
+        "kind": kind,
+        "times": [f"{a}–{b}" for a, b in windows],
+    }
 
 
 def parse_tasks(section):
@@ -304,13 +435,31 @@ def parse_article_text(text, today):
     return data
 
 
-# 文章正文配图（九游上传的图片）的路径特征；头像、logo、相关文章图不在此列
-CONTENT_IMG_MARKER = "ieu-gdc-mng"
-CONTENT_IMG_PATH = "/files/"
+# 文章正文配图（上传的图片）的路径特征；头像、logo、相关文章图不在此列
+CONTENT_IMG_MARKER = "ieu-gdc-mng"  # 九游 CDN
+CONTENT_IMG_PATH = "/files/"        # 九游 CDN
+HONOR_IMG_MARKER = "hihonor.com"    # 荣耀 CDN
+HONOR_IMG_PATH = "/images/"         # 荣耀 CDN
 
 
-def parse_seasonal_image_url(html):
-    """从文章 HTML 里找季蜡小节的第一张配图（位置图）。找不到返回 None。"""
+def _is_content_img(src):
+    """判断一张 <img> 是不是文章正文配图（不是头像/logo/装饰图）。
+    九游和荣耀两家 CDN 都认；data: 内嵌图和 svg 一律不要。"""
+    if not src or not src.startswith("http"):
+        return False
+    low = src.lower()
+    if "avatar" in low or "logo" in low or low.endswith(".svg"):
+        return False
+    if CONTENT_IMG_MARKER in src and CONTENT_IMG_PATH in src:
+        return True
+    if HONOR_IMG_MARKER in src and HONOR_IMG_PATH in src:
+        return True
+    return False
+
+
+def parse_section_image_url(html, target):
+    """从文章 HTML 里找指定小节的第一张配图（位置图）。
+    target：\"seasonal\"=季蜡小节，\"shard\"=落石小节。找不到返回 None。"""
     soup = BeautifulSoup(html, "html.parser")
     current = None
     for node in soup.descendants:
@@ -333,11 +482,22 @@ def parse_seasonal_image_url(html):
                     current = "shard"
                 else:
                     current = None
-        elif getattr(node, "name", None) == "img" and current == "seasonal":
+        elif getattr(node, "name", None) == "img" and current == target:
             src = node.get("src") or ""
-            if CONTENT_IMG_MARKER in src and CONTENT_IMG_PATH in src:
-                return urljoin("https://www.9game.cn", src)
+            if _is_content_img(src):
+                return urljoin("https://www.9game.cn", src) if src.startswith("/") else src
     return None
+
+
+def parse_seasonal_image_url(html):
+    """从文章 HTML 里找季蜡小节的第一张配图（位置图）。找不到返回 None。"""
+    return parse_section_image_url(html, "seasonal")
+
+
+def parse_shard_image_url(html):
+    """从文章 HTML 里找落石小节的第一张配图（位置图）。找不到返回 None。
+    00:00 系列文章没有配图，返回 None 是正常的；提前排期（没文章时）也没有图。"""
+    return parse_section_image_url(html, "shard")
 
 
 def _download_bytes(url, tries=2):
@@ -355,14 +515,16 @@ def _download_bytes(url, tries=2):
     return None
 
 
-def download_seasonal_image(img_url, out_dir):
-    """把季蜡位置图下载到 out_dir/assets/，压成一张小图。
-    成功返回页面里用的相对路径，失败返回 None（页面只写地图，不显示坏图）。
+def download_article_image(img_url, out_dir, name, label):
+    """把文章里的一张位置图下载到 out_dir/assets/，压成一张小图。
+    name：文件名（不含扩展名），如 \"seasonal\" / \"shard\"；
+    label：日志里用的名字，如 \"季蜡位置图\" / \"落石位置图\"。
+    成功返回页面里用的相对路径，失败返回 None（页面只写文字，不显示坏图）。
     没有新图时删掉旧图，避免页面显示昨天的图。"""
     assets_dir = os.path.join(out_dir, "assets")
     os.makedirs(assets_dir, exist_ok=True)
-    jpg_path = os.path.join(assets_dir, "seasonal.jpg")
-    png_path = os.path.join(assets_dir, "seasonal.png")
+    jpg_path = os.path.join(assets_dir, f"{name}.jpg")
+    png_path = os.path.join(assets_dir, f"{name}.png")
     for p in (jpg_path, png_path):
         if os.path.exists(p):
             os.remove(p)
@@ -386,15 +548,29 @@ def download_seasonal_image(img_url, out_dir):
         if im.width > 720:
             im = im.resize((720, int(im.height * 720 / im.width)), Image.LANCZOS)
         im.save(jpg_path, "JPEG", quality=82)
-        log(f"季蜡位置图已保存：{jpg_path}（{os.path.getsize(jpg_path)} 字节）")
-        return "assets/seasonal.jpg"
+        log(f"{label}已保存：{jpg_path}（{os.path.getsize(jpg_path)} 字节）")
+        return f"assets/{name}.jpg"
     except Exception as e:
         log(f"图片处理失败（{e}），改存原图")
         ext = ".png" if data[:8] == b"\x89PNG\r\n\x1a\n" else ".jpg"
         raw_path = png_path if ext == ".png" else jpg_path
         with open(raw_path, "wb") as f:
             f.write(data)
-        return "assets/seasonal.png" if ext == ".png" else "assets/seasonal.jpg"
+        return f"assets/{name}.png" if ext == ".png" else f"assets/{name}.jpg"
+
+
+def download_seasonal_image(img_url, out_dir):
+    """把季蜡位置图下载到 out_dir/assets/，压成一张小图。
+    成功返回页面里用的相对路径，失败返回 None（页面只写地图，不显示坏图）。
+    没有新图时删掉旧图，避免页面显示昨天的图。"""
+    return download_article_image(img_url, out_dir, "seasonal", "季蜡位置图")
+
+
+def download_shard_image(img_url, out_dir):
+    """把落石位置图下载到 out_dir/assets/shard.jpg，压成一张小图。
+    成功返回页面里用的相对路径，失败返回 None（卡片只显示文字）。
+    没有新图时删掉旧图，避免页面显示昨天的图。"""
+    return download_article_image(img_url, out_dir, "shard", "落石位置图")
 
 
 # 当前季节；换季时改这里（同时检查下面的 EXTRA_EVENTS）。
@@ -420,6 +596,7 @@ ICON_SEASONAL = """<svg viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-
 ICON_BIG = """<svg viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>"""
 ICON_EVENTS = """<svg viewBox="0 0 24 24" fill="none" stroke="#1f6feb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>"""
 ICON_SHARD = """<svg viewBox="0 0 24 24" fill="none" stroke="#c0392b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L18 8.5 12 21.5 6 8.5z"/><path d="M6 8.5h12"/></svg>"""
+ICON_SHARD_BLACK = """<svg viewBox="0 0 24 24" fill="none" stroke="#546e7a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L18 8.5 12 21.5 6 8.5z"/><path d="M6 8.5h12"/></svg>"""
 
 
 def task_description(task):
@@ -532,6 +709,7 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .icon-blue { background: #e8f1fb; }
   .icon-amber { background: #fdf0dd; }
   .icon-red { background: #fdecea; }
+  .icon-grey { background: #e9edf0; }
   .sec-head h2 { font-size: 19px; line-height: 1.3; }
   .sec-head .sub { color: #8a97a5; font-size: 13px; margin-top: 2px; }
   .big { font-size: 24px; font-weight: 700; margin-top: 10px; }
@@ -539,6 +717,7 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .chip { background: #f1f5f9; border: 1px solid #e2e8f0; color: #1f2a37; border-radius: 999px; padding: 6px 14px; font-size: 14px; }
   .seasonal-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
+  .shard-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .note { color: #8a97a5; font-size: 13px; margin-top: 10px; }
   .task { display: flex; gap: 12px; padding: 14px 0; }
   .task + .task { border-top: 1px solid #edf1f5; }
@@ -561,7 +740,7 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .foot b { color: #5b6b7c; font-size: 15px; }"""
 
 
-def render_html(data, date_str, source_url=None, seasonal_img=None):
+def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=None):
     tasks = data.get("tasks")
     seasonal_map = data.get("seasonal_map")
     seasonal_spots = data.get("seasonal_spots") or []
@@ -654,24 +833,39 @@ def render_html(data, date_str, source_url=None, seasonal_img=None):
         big_sub = "待更新"
         big_html = '  <p class="empty">待更新</p>'
 
-    # 红石：没有就不写；解析失败写待更新
+    # 落石：没有就不写；解析失败写待更新。红石和黑石都显示，黑石用灰色。
     shard_html = ""
     if isinstance(shard, dict) or shard == "UNKNOWN":
         if isinstance(shard, dict):
             times = shard.get("times") or []
             times_chips = "\n".join(f'    <span class="chip">{t}</span>' for t in times)
             times_html = f'\n  <div class="chips">\n{times_chips}\n  </div>' if times else ""
-            shard_body = (
-                f'  <p class="big">{shard.get("location", "")}</p>{times_html}'
+            shard_img_html = (
+                f'\n  <img class="shard-img" src="{shard_img}" alt="落石位置">'
+                if shard_img else ""
             )
+            shard_body = (
+                f'  <p class="big">{shard.get("location", "")}</p>{times_html}{shard_img_html}'
+            )
+            if shard.get("kind") == "黑石":
+                shard_title = "黑石"
+                shard_icon = ICON_SHARD_BLACK
+                shard_icon_cls = "icon-grey"
+            else:
+                shard_title = "红石"
+                shard_icon = ICON_SHARD
+                shard_icon_cls = "icon-red"
         else:
             shard_body = '  <p class="empty">待更新</p>'
+            shard_title = "红石"
+            shard_icon = ICON_SHARD
+            shard_icon_cls = "icon-red"
         shard_html = (
             '\n  <section class="card" id="shard">\n'
             '    <div class="sec-head">\n'
-            f'      <span class="icon icon-red">{ICON_SHARD}</span>\n'
+            f'      <span class="icon {shard_icon_cls}">{shard_icon}</span>\n'
             '      <div>\n'
-            '        <h2>红石</h2>\n'
+            f'        <h2>{shard_title}</h2>\n'
             '        <p class="sub">落石提醒</p>\n'
             '      </div>\n'
             '    </div>\n'
@@ -777,20 +971,67 @@ def render_html(data, date_str, source_url=None, seasonal_img=None):
     return html
 
 
+def _apply_shard_schedule(data, today):
+    """把国服提前落石排期并进文章数据。
+    文章里解析到了落石（红石或黑石）就以文章为准（具体落点最准）；
+    文章没解析到落石（shard 为 None：无落石）就用排期；
+    文章和排期类型不一致时往 stderr 记一条警告，但仍以文章为准。"""
+    sched = netease_shard_for_date(today)
+    shard = data.get("shard")
+    if isinstance(shard, dict):
+        if sched is None or sched.get("kind") != shard.get("kind"):
+            print(
+                f"[fetch_daily] 警告：文章落石是{shard.get('kind')}，"
+                f"排期是{sched.get('kind') if sched else '无落石'}，以文章为准",
+                file=sys.stderr, flush=True,
+            )
+        return data
+    if shard is None:
+        data["shard"] = sched
+        if sched is not None:
+            log(f"文章没给落石，用国服排期：{sched['kind']} {sched['location']}")
+    return data
+
+
+def _no_article_data(today):
+    """两个来源都没有当天文章时的数据：其余字段全待更新，落石用国服排期。"""
+    return {
+        "tasks": None,
+        "seasonal_map": None,
+        "seasonal_spots": None,
+        "big_candles": None,
+        "shard": netease_shard_for_date(today),
+        "events": [],
+    }
+
+
 def fetch_today_data(today):
+    """先找九游（主源），九游没有今天的文章才找荣耀社区（备选）。
+    落石一律再过一遍国服提前排期（见 _apply_shard_schedule）。
+    返回 (data, url, html)；两个来源都没有时也返回一份数据
+    （其余字段全是 None，只有落石来自排期），url/html 为 None。"""
     m, d = today.month, today.day
     url, series = discover_article(m, d)
-    if not url:
-        log("新闻列表里没找到今天的攻略文章")
-        return None, None, None
-    log(f"找到今天的文章（{series}）：{url}")
-    html = fetch(url)
-    text = article_text(html)
-    data = parse_article_text(text, today)
+    if url:
+        log(f"找到今天的文章（九游{series}）：{url}")
+        html = fetch(url)
+        text = article_text(html)
+        data = parse_article_text(text, today)
+        if data is not None:
+            return _apply_shard_schedule(data, today), url, html
+        log("九游文章发布日期不是今天，弃用，改试荣耀")
+    else:
+        log("新闻列表里没找到今天的攻略文章，改试荣耀")
+    honor_url = discover_honor_article(m, d)
+    if not honor_url:
+        log("九游和荣耀都没有今天的攻略文章，用国服排期补落石")
+        return _no_article_data(today), None, None
+    log(f"找到今天的文章（荣耀）：{honor_url}")
+    data, html = _parse_honor_article(honor_url, today)
     if data is None:
-        log("文章发布日期不是今天，弃用")
-        return None, None, None
-    return data, url, html
+        log("荣耀文章解析失败或日期不对，用国服排期补落石")
+        return _no_article_data(today), None, None
+    return _apply_shard_schedule(data, today), honor_url, html
 
 
 def main():
@@ -828,10 +1069,13 @@ def main():
     data, url, html = None, None, None
     try:
         if args.article_url:
-            html = fetch(args.article_url)
-            text = article_text(html)
-            data = parse_article_text(text, today)
             url = args.article_url
+            if "community-cn.honor.com" in url:
+                data, html = _parse_honor_article(url, today)
+            else:
+                html = fetch(url)
+                text = article_text(html)
+                data = parse_article_text(text, today)
         else:
             data, url, html = fetch_today_data(today)
     except Exception as e:
@@ -849,15 +1093,20 @@ def main():
         }
         url = None
     seasonal_img = None
+    shard_img = None
     if html and data is not None:
         out_dir = os.path.dirname(os.path.abspath(args.out))
         seasonal_img = download_seasonal_image(parse_seasonal_image_url(html), out_dir)
-    html = render_html(data, date_line(today), url, seasonal_img)
+        # 落石图：只有今天确实有落石（文章或排期给了 dict）才取；
+        # 没文章（排期）时没有图可取，卡片只显示文字，不编造。
+        if isinstance(data.get("shard"), dict):
+            shard_img = download_shard_image(parse_shard_image_url(html), out_dir)
+    html = render_html(data, date_line(today), url, seasonal_img, shard_img)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
     log(f"已生成 {args.out}（任务={data.get('tasks')}, 季蜡={data.get('seasonal_map')}, "
         f"大蜡={data.get('big_candles')}, 红石={data.get('shard')}, 活动={len(data.get('events') or [])} 条，"
-        f"季蜡图={seasonal_img}）")
+        f"季蜡图={seasonal_img}，落石图={shard_img}）")
     return 0
 
 
