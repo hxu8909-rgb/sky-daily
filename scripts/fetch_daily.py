@@ -543,13 +543,16 @@ def download_article_image(img_url, out_dir, name, label):
         return None
     data = _download_bytes(img_url)
     if data is None:
-        # 直连九游 CDN 失败时走图片代理再试一次（该 CDN 有时从境外连不上）
-        proxy_url = "https://images.weserv.nl/?url=" + quote(img_url, safe="")
+        # 直连九游 CDN 失败时走图片代理再试一次（该 CDN 有时从境外连不上）。
+        # weserv 不接受带协议头的链接，先去掉 https:// 再编码。
+        no_scheme = re.sub(r"^https?://", "", img_url)
+        proxy_url = "https://images.weserv.nl/?url=" + quote(no_scheme, safe="")
         log("直连图片失败，改走图片代理重试")
         data = _download_bytes(proxy_url)
     if data is None:
         return None
-    if not (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:2] == b"\xff\xd8"):
+    if not (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:2] == b"\xff\xd8"
+            or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")):
         log("下载到的不是图片，放弃")
         return None
     try:
@@ -1113,8 +1116,12 @@ def main():
         if isinstance(data.get("shard"), dict):
             shard_img = download_shard_image(parse_shard_image_url(html), out_dir)
     # 文章没给落石图时，用该落点的参考图（如果有）；文章图优先，参考图只做备用。
+    # 参考图也要下载到本地 assets/ 再引用，不用外链——外链在微信内置浏览器里加载不出来。
     if shard_img is None and isinstance(data.get("shard"), dict):
-        shard_img = SHARD_REF_IMAGES.get(data["shard"].get("location"))
+        ref_url = SHARD_REF_IMAGES.get(data["shard"].get("location"))
+        if ref_url:
+            out_dir = os.path.dirname(os.path.abspath(args.out))
+            shard_img = download_shard_image(ref_url, out_dir)
     html = render_html(data, date_line(today), url, seasonal_img, shard_img)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
