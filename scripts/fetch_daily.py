@@ -798,6 +798,8 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .chip { background: #f1f5f9; border: 1px solid #e2e8f0; color: #1f2a37; border-radius: 999px; padding: 6px 14px; font-size: 14px; }
   .seasonal-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .shard-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
+  .tasks-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
+  .big-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .note { color: #8a97a5; font-size: 13px; margin-top: 10px; }
   .task { display: flex; gap: 12px; padding: 14px 0; }
   .task + .task { border-top: 1px solid #edf1f5; }
@@ -820,7 +822,7 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .foot b { color: #5b6b7c; font-size: 15px; }"""
 
 
-def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=None):
+def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=None, tasks_img=None, big_img=None):
     tasks = data.get("tasks")
     seasonal_map = data.get("seasonal_map")
     seasonal_spots = data.get("seasonal_spots") or []
@@ -857,6 +859,11 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
     else:
         tasks_sub = "待更新"
         tasks_html = '  <p class="empty">待更新</p>'
+    tasks_img_html = ""
+    if tasks_img:
+        tasks_img_html = (
+            f'\n  <img class="tasks-img" src="{tasks_img}" alt="今日任务位置">'
+        )
 
     # 季节蜡烛（有详细位置就逐条列，没有就只写地图）
     seasonal_sub = f"{SEASON} · 每日轮换一张图"
@@ -912,6 +919,11 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
     else:
         big_sub = "待更新"
         big_html = '  <p class="empty">待更新</p>'
+    big_img_html = ""
+    if big_img:
+        big_img_html = (
+            f'\n  <img class="big-img" src="{big_img}" alt="今日大蜡烛位置">'
+        )
 
     # 落石：没有就不写；解析失败写待更新。红石和黑石都显示，黑石用灰色。
     shard_html = ""
@@ -1007,7 +1019,7 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
         <p class="sub">{tasks_sub}</p>
       </div>
     </div>
-{tasks_html}
+{tasks_html}{tasks_img_html}
   </section>
 
   <section class="card" id="seasonal">
@@ -1029,7 +1041,7 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
         <p class="sub">{big_sub}</p>
       </div>
     </div>
-{big_html}
+{big_html}{big_img_html}
   </section>
 {shard_html}
   <section class="card" id="events">
@@ -1150,7 +1162,9 @@ def main():
         source_url = data.pop("source_url", None)
         seasonal_img = data.pop("seasonal_img", None)
         shard_img = data.pop("shard_img", None)
-        html = render_html(data, date_line(today), source_url, seasonal_img, shard_img)
+        tasks_img = data.pop("tasks_img", None)
+        big_img = data.pop("big_img", None)
+        html = render_html(data, date_line(today), source_url, seasonal_img, shard_img, tasks_img, big_img)
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(html)
         log(f"已按测试数据生成 {args.out}")
