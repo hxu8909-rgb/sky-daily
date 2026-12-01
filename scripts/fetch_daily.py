@@ -1056,6 +1056,9 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .shard-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .tasks-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .big-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
+  .furn-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+  .furn-row { display: flex; align-items: center; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 8px 14px 8px 8px; font-size: 15px; }
+  .furn-icon { width: 48px; height: 48px; object-fit: contain; flex-shrink: 0; }
   .note { color: #8a97a5; font-size: 13px; margin-top: 10px; }
   .task { display: flex; gap: 12px; padding: 14px 0; }
   .task + .task { border-top: 1px solid #edf1f5; }
@@ -1237,22 +1240,39 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
         events_html = '  <p class="empty">待更新</p>'
 
     # 本周家具：筑巢工坊家具柜台，每周刷新、13 周一轮
+    # items 里每件可以是字符串（只有名字）或 {"name": ..., "img": ...}（带图标）
     furniture = data.get("furniture")
     if furniture and furniture.get("items"):
         week = furniture.get("week", "")
         furn_sub = f"{week} · 每周刷新" if week else "每周刷新"
-        furn_chips = "\n".join(
-            f'    <span class="chip">{it}</span>' for it in furniture["items"]
-        )
+        furn_rows = []
+        for it in furniture["items"]:
+            if isinstance(it, dict):
+                name, img = it.get("name", ""), it.get("img", "")
+            else:
+                name, img = it, ""
+            if img:
+                furn_rows.append(
+                    '  <div class="furn-row">\n'
+                    f'    <img class="furn-icon" src="{img}" alt="{name}">\n'
+                    f'    <span>{name}</span>\n'
+                    "  </div>"
+                )
+            else:
+                furn_rows.append(f'    <span class="chip">{name}</span>')
+        furn_items_html = "\n".join(furn_rows)
+        # 有图标时用列表排版，没图标时用 chips 排版
+        if any(isinstance(it, dict) and it.get("img") for it in furniture["items"]):
+            furniture_html = f'\n  <div class="furn-list">\n{furn_items_html}\n  </div>'
+        else:
+            furniture_html = f'\n  <div class="chips">\n{furn_items_html}\n  </div>'
         refresh_note = ""
         if furniture.get("refresh_in"):
             refresh_note = (
                 f'\n  <p class="sub" style="margin-top:10px">'
                 f'距离下次刷新还 {furniture["refresh_in"]}</p>'
             )
-        furniture_html = (
-            f'\n  <div class="chips">\n{furn_chips}\n  </div>{refresh_note}'
-        )
+        furniture_html += refresh_note
     else:
         furn_sub = "待更新"
         furniture_html = '  <p class="empty">待更新</p>'
