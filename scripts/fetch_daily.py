@@ -451,6 +451,29 @@ def _fmt_end_datetime(y, mo, d, h, mi):
     return f"{int(mo)}月{int(d)}日{int(h)}:{int(mi):02d}"
 
 
+def parse_furniture(section):
+    """解析筑巢工坊本周家具。返回 None 或
+    {"week": "第7/13周", "items": [...], "refresh_in": "5天23小时59分"}。
+    家具每周刷新、13 周一轮；文章的『日程提醒』小节里有。微信文章没有这一节，
+    走微信时由 Muse 另外从九游补。"""
+    if section is None:
+        return None
+    # 去掉换行/多余空格，避免 HTML 断行把家具名切开
+    flat = re.sub(r"\s+", "", section)
+    m = re.search(r"本周家具（每13周为一轮，这是第(\d+)/13周）[:：]([^『。]+)", flat)
+    if not m:
+        return None
+    items = [it.strip() for it in m.group(2).split("、") if it.strip()]
+    if not items:
+        return None
+    r = re.search(r"距离下次刷新还([^。]+)", flat)
+    return {
+        "week": f"第{m.group(1)}/13周",
+        "items": items,
+        "refresh_in": r.group(1) if r else "",
+    }
+
+
 def parse_events(sections):
     events = []
     # 集体复刻（排前面，和现有页面顺序一致）
@@ -502,6 +525,7 @@ def parse_article_text(text, today):
         "big_candles": parse_big_candles(find_section(sections, "大蜡烛")),
         "shard": parse_shard(find_section(sections, "落石点")),
         "events": parse_events(sections),
+        "furniture": parse_furniture(find_section(sections, "日程提醒")),
     }
     return data
 
@@ -1212,6 +1236,27 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
     else:
         events_html = '  <p class="empty">待更新</p>'
 
+    # 本周家具：筑巢工坊家具柜台，每周刷新、13 周一轮
+    furniture = data.get("furniture")
+    if furniture and furniture.get("items"):
+        week = furniture.get("week", "")
+        furn_sub = f"{week} · 每周刷新" if week else "每周刷新"
+        furn_chips = "\n".join(
+            f'    <span class="chip">{it}</span>' for it in furniture["items"]
+        )
+        refresh_note = ""
+        if furniture.get("refresh_in"):
+            refresh_note = (
+                f'\n  <p class="sub" style="margin-top:10px">'
+                f'距离下次刷新还 {furniture["refresh_in"]}</p>'
+            )
+        furniture_html = (
+            f'\n  <div class="chips">\n{furn_chips}\n  </div>{refresh_note}'
+        )
+    else:
+        furn_sub = "待更新"
+        furniture_html = '  <p class="empty">待更新</p>'
+
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1241,6 +1286,7 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
     <a href="#seasonal">季节蜡烛</a>
     <a href="#big">大蜡烛</a>
     <a href="#events">活动</a>
+    <a href="#furniture">家具</a>
   </nav>
 
   <section class="card" id="tasks">
@@ -1285,6 +1331,17 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
       </div>
     </div>
 {events_html}
+  </section>
+
+  <section class="card" id="furniture">
+    <div class="sec-head">
+      <span class="icon icon-amber">{ICON_BIG}</span>
+      <div>
+        <h2>本周家具</h2>
+        <p class="sub">{furn_sub}</p>
+      </div>
+    </div>
+{furniture_html}
   </section>
 
   <p class="foot"><b>Sky 每日情报 · 国服</b><br>每天早上更新 · 链接不变，刷新即可看到最新一天<br>{footer_date}</p>
