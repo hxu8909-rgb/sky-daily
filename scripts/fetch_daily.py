@@ -489,6 +489,16 @@ def parse_section_image_url(html, target):
     return None
 
 
+# 落石位置参考图（文章没出、文章里没有落石配图时用）。
+# 只是落点实拍：这个地点在国服和国际服是同一个地方、长得一样，
+# 不是国际服排期数据；排期（哪天、红还是黑、几点）仍按国服规则算。
+# 图片来自 Sky wiki（Fandom），直接引用原链接，不下载。
+# 文章出了以后以文章自己的配图为准，这个只做备用。
+SHARD_REF_IMAGES = {
+    "暮土破碎神庙": "https://static.wikia.nocookie.net/sky-children-of-the-light/images/c/c7/Broken_Temple_%28Left%29_Black_Shard.jpg/revision/latest?cb=20260424102934",
+}
+
+
 def parse_seasonal_image_url(html):
     """从文章 HTML 里找季蜡小节的第一张配图（位置图）。找不到返回 None。"""
     return parse_section_image_url(html, "seasonal")
@@ -496,7 +506,8 @@ def parse_seasonal_image_url(html):
 
 def parse_shard_image_url(html):
     """从文章 HTML 里找落石小节的第一张配图（位置图）。找不到返回 None。
-    00:00 系列文章没有配图，返回 None 是正常的；提前排期（没文章时）也没有图。"""
+    00:00 系列文章没有配图，返回 None 是正常的；提前排期（没文章时）没有
+    文章图，改用 SHARD_REF_IMAGES 里的落点参考图（如果该地点有）。"""
     return parse_section_image_url(html, "shard")
 
 
@@ -1101,6 +1112,9 @@ def main():
         # 没文章（排期）时没有图可取，卡片只显示文字，不编造。
         if isinstance(data.get("shard"), dict):
             shard_img = download_shard_image(parse_shard_image_url(html), out_dir)
+    # 文章没给落石图时，用该落点的参考图（如果有）；文章图优先，参考图只做备用。
+    if shard_img is None and isinstance(data.get("shard"), dict):
+        shard_img = SHARD_REF_IMAGES.get(data["shard"].get("location"))
     html = render_html(data, date_line(today), url, seasonal_img, shard_img)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
