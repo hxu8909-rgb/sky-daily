@@ -1149,7 +1149,8 @@ def main():
             data = json.load(f)
         source_url = data.pop("source_url", None)
         seasonal_img = data.pop("seasonal_img", None)
-        html = render_html(data, date_line(today), source_url, seasonal_img)
+        shard_img = data.pop("shard_img", None)
+        html = render_html(data, date_line(today), source_url, seasonal_img, shard_img)
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(html)
         log(f"已按测试数据生成 {args.out}")
