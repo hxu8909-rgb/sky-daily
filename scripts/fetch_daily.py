@@ -1420,6 +1420,20 @@ def main():
                 text = article_text(html)
                 data = parse_article_text(text, today)
         else:
+            # 微信优先规则：若今天的页面已是微信来源（Reed 发了链接并已推送），
+            # 定时任务不再用九游覆盖，避免把微信的图冲掉。
+            # 若 8 点前没收到微信链接，页面还是昨天/九游的，照常走九游。
+            out_path = os.path.abspath(args.out)
+            if os.path.exists(out_path):
+                try:
+                    with open(out_path, encoding="utf-8") as f:
+                        existing = f.read()
+                    today_str = f"{today.year}年{today.month}月{today.day}日"
+                    if today_str in existing and "mp.weixin.qq.com" in existing:
+                        log(f"今日页面已是微信来源（{today_str}），跳过九游抓取")
+                        return 0
+                except Exception as e:
+                    log(f"读取现有页面失败，继续抓取：{e}")
             data, url, html = fetch_today_data(today)
     except Exception as e:
         log(f"抓取过程出错：{e}")
