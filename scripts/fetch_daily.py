@@ -9,6 +9,12 @@
 备选来源：荣耀社区光·遇板块（forumid-171），只在九游没有当天文章时用；
   板块页直接列出帖子标题+作者，找标题是《光·遇》M.D每日任务攻略的帖子
   （约北京时间 11:23 发布，内容和九游同一篇，也有季蜡位置图）。
+第二备选：233乐园光·遇社区（circle 页），在九游没有文章时先试它、再试荣耀；
+  社区页是服务端渲染的，直接列出帖子标题，找标题是《光·遇》M.D每日任务攻略
+  的帖子（官方网易游戏小管家约 10:54 发布，也有用户转载帖，内容和九游同一篇）。
+  注意：社区页列出的帖子有的已删（点进去 404），要逐个试、跳过死链；
+  233 的每日帖 2026-11-27 之后有几天没更新（11.28–11.30 的帖子在社区页上
+  能看到标题但点进去已删），所以它只是备选，不能当主源。
 
 解析不到的字段一律写“待更新”，绝不编造。红石和黑石都显示（黑石用灰色卡片）；
 当天无落石时不写落石一节。季节蜡烛的 4 个详细位置点在来源文章里只有图片，
@@ -30,7 +36,7 @@
   python fetch_daily.py --parse-file tests/article_gm_1130.txt
       只解析一篇已保存的文章文本并打印 JSON（解析测试，不联网）。
   python fetch_daily.py --article-url https://www.9game.cn/skygy/12238149.html
-      直接解析指定文章（手动指定来源时用；荣耀帖子 URL 也可以）。
+      直接解析指定文章（手动指定来源时用；荣耀、233乐园帖子 URL 也可以）。
 """
 
 import argparse
@@ -55,6 +61,13 @@ NEWS_LIST_URLS = [
 HONOR_PLATE_URL = "https://community-cn.honor.com/cngm/game/forumplate/forumId-171"
 HONOR_BASE = "https://community-cn.honor.com"
 HONOR_AUTHOR = "网易游戏小管家"  # 每日攻略的发布者（转载自游离今天翻车了吗）
+# 233乐园（第二备选，只在九游没有当天文章时用）。光·遇社区 circle 页是
+# 服务端渲染的，直接列出帖子标题；标题在 <h1> 里，帖子链接在标题前面最近的
+# /post-detail/<id> 上。社区页列出的帖子有的已删（404），发现时返回全部候选，
+# 调用方逐个试、跳过死链。
+LEYUAN_CIRCLE_URL = "https://www.233leyuan.com/circle/1608780444353bb98e6f898da45a7b6b"
+LEYUAN_BASE = "https://www.233leyuan.com"
+LEYUAN_AUTHOR = "网易游戏小管家"  # 每日攻略的官方发布者；也有用户转载帖
 UA = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -212,6 +225,59 @@ def _parse_honor_article(url, today):
     if pub is None:
         log("荣耀文章里没找到发布时间，只按标题日期信任")
     text = honor_article_text(html)
+    data = parse_article_text(text, today)
+    return data, html
+
+
+def discover_233_article(m, d):
+    """从 233乐园光·遇社区页找今天的攻略帖子，返回候选 URL 列表（按页面顺序）。
+    标题是《光·遇》M.D每日任务攻略的帖子都算候选（官方和用户转载都有）。
+    社区页列出的帖子有的已删（点进去 404），调用方逐个试、跳过死链。
+    找不到（还没发）返回空列表。"""
+    pat = re.compile(rf"《光·遇》{m}\.{d}每日任务攻略")
+    try:
+        html = fetch(LEYUAN_CIRCLE_URL)
+    except RuntimeError as e:
+        log(f"233乐园社区页抓取失败：{e}")
+        return []
+    candidates = []
+    for mobj in pat.finditer(html):
+        # 标题在 <h1> 里，帖子链接在标题前面最近的 /post-detail/<id> 上
+        window = html[max(0, mobj.start() - 3000):mobj.start()]
+        hrefs = re.findall(r"/post-detail/(\d+)", window)
+        if not hrefs:
+            continue
+        url = f"{LEYUAN_BASE}/post-detail/{hrefs[-1]}"
+        if url not in candidates:
+            candidates.append(url)
+    return candidates
+
+
+def leyuan_publish_date(html):
+    """233乐园文章的发布时间（页面里的 ISO 时间，如 2026-11-27T10:54:36+08:00），
+    返回 (年, 月, 日)。找不到返回 None。"""
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})T\d{1,2}:\d{2}:\d{2}\+08:00", html)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return None
+
+
+def _parse_233_article(url, today):
+    """抓一篇 233乐园文章并解析。404（已删）或发布日期不是今天就弃用。
+    死链很常见，所以只试一次、不重试，免得拖慢整个流程。
+    返回 (data, html)，失败时 data 为 None。"""
+    try:
+        html = fetch(url, tries=1)
+    except RuntimeError as e:
+        log(f"233乐园文章抓取失败（可能已删）：{e}")
+        return None, None
+    pub = leyuan_publish_date(html)
+    if pub is not None and pub != (today.year, today.month, today.day):
+        log(f"233乐园文章发布日期 {pub} 不是今天，弃用")
+        return None, html
+    if pub is None:
+        log("233乐园文章里没找到发布时间，只按标题日期信任")
+    text = article_text(html)
     data = parse_article_text(text, today)
     return data, html
 
@@ -1020,9 +1086,10 @@ def _no_article_data(today):
 
 
 def fetch_today_data(today):
-    """先找九游（主源），九游没有今天的文章才找荣耀社区（备选）。
+    """先找九游（主源），九游没有今天的文章才找 233乐园（第二备选），
+    233 也没有再找荣耀社区（第三备选）。
     落石一律再过一遍国服提前排期（见 _apply_shard_schedule）。
-    返回 (data, url, html)；两个来源都没有时也返回一份数据
+    返回 (data, url, html)；三个来源都没有时也返回一份数据
     （其余字段全是 None，只有落石来自排期），url/html 为 None。"""
     m, d = today.month, today.day
     url, series = discover_article(m, d)
@@ -1033,12 +1100,20 @@ def fetch_today_data(today):
         data = parse_article_text(text, today)
         if data is not None:
             return _apply_shard_schedule(data, today), url, html
-        log("九游文章发布日期不是今天，弃用，改试荣耀")
+        log("九游文章发布日期不是今天，弃用，改试 233乐园")
     else:
-        log("新闻列表里没找到今天的攻略文章，改试荣耀")
+        log("新闻列表里没找到今天的攻略文章，改试 233乐园")
+    # 233乐园：逐个试候选帖子，跳过已删的死链
+    for leyuan_url in discover_233_article(m, d):
+        log(f"试 233乐园：{leyuan_url}")
+        data, html = _parse_233_article(leyuan_url, today)
+        if data is not None:
+            log(f"找到今天的文章（233乐园）：{leyuan_url}")
+            return _apply_shard_schedule(data, today), leyuan_url, html
+    log("233乐园没有可用的今天文章，改试荣耀")
     honor_url = discover_honor_article(m, d)
     if not honor_url:
-        log("九游和荣耀都没有今天的攻略文章，用国服排期补落石")
+        log("九游、233乐园和荣耀都没有今天的攻略文章，用国服排期补落石")
         return _no_article_data(today), None, None
     log(f"找到今天的文章（荣耀）：{honor_url}")
     data, html = _parse_honor_article(honor_url, today)
