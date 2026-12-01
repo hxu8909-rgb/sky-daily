@@ -37,6 +37,11 @@
       只解析一篇已保存的文章文本并打印 JSON（解析测试，不联网）。
   python fetch_daily.py --article-url https://www.9game.cn/skygy/12238149.html
       直接解析指定文章（手动指定来源时用；荣耀、233乐园帖子 URL 也可以）。
+  python fetch_daily.py --wechat-url https://mp.weixin.qq.com/s/xxxx
+      微信公众号文章模式：只把文章配图按小节下载到 assets/（季蜡/任务/
+      大蜡/落石各一张），并解析落石信息打印成 JSON；不生成 index.html
+      （微信文章的任务和位置都在图片里，页面文字由 Muse 另外提供）。
+      --article-url 传微信链接时也走这个模式。
 """
 
 import argparse
@@ -653,6 +658,233 @@ def download_shard_image(img_url, out_dir):
     return download_article_image(img_url, out_dir, "shard", "落石位置图")
 
 
+# ---- 微信公众号文章（手动备用源）----
+# 微信的文章发现不了（搜狗被拦、profile_ext 要登录会话、搜索引擎不收录），
+# 所以只能由用户发链接。拿到链接后，这里负责：抓文章、按小节把配图下载到
+# assets/（季蜡/任务/大蜡/落石各一张），并从文字里解析落石信息。
+# 文章文字只有大纲+落石信息，任务名/季蜡位置/大蜡位置都在图片里，
+# 脚本读不了图片，所以不生成 index.html——页面文字由 Muse 另外提供。
+WECHAT_UA = {
+    "User-Agent": (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 "
+        "MicroMessenger/8.0.40"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+}
+# 微信文章小节标题里的关键词 -> 页面里的图名（assets/<name>.jpg）。
+# 小节标题形如“1、季蜡位置”“2、任务位置”“3、大蜡烛”“4、黑石：”。
+WECHAT_SECTION_KEYWORDS = [
+    ("季蜡", "seasonal"),
+    ("任务", "tasks"),
+    ("大蜡烛", "big"),
+    ("黑石", "shard"),
+    ("红石", "shard"),
+    ("落石", "shard"),
+]
+WECHAT_NUMBERED_HEADER_RE = re.compile(r"^\d+、\s*(.+)$")
+# 正文里出现这个就不是正文小节了（后面是碎石日历等附录），不要把附录图算进落石。
+WECHAT_APPENDIX_MARKERS = ("碎石参考", "参考日历")
+
+
+def _wechat_section_of(header_text):
+    """一段小节标题属于哪个图。返回图名（seasonal/tasks/big/shard），
+    不是小节标题时返回 None；是附录标题时返回 'appendix'。"""
+    t = (header_text or "").strip()
+    if not t:
+        return None
+    for marker in WECHAT_APPENDIX_MARKERS:
+        if marker in t:
+            return "appendix"
+    for keyword, name in WECHAT_SECTION_KEYWORDS:
+        if keyword in t:
+            return name
+    return None
+
+
+def fetch_wechat_article(url, tries=3):
+    """抓一篇微信公众号文章（mp.weixin.qq.com），用微信手机 UA。
+    遇到验证码页（环境异常/去验证）或抓取失败返回 (None, 错误信息)，
+    绝不抛异常、不编造。成功返回 (正文文本, 完整 HTML)。"""
+    last_err = None
+    for i in range(tries):
+        try:
+            r = requests.get(url, headers=WECHAT_UA, timeout=25, allow_redirects=True)
+            r.raise_for_status()
+            html = r.text
+            if "环境异常" in html or "去验证" in html:
+                last_err = "微信验证码拦截"
+                log(f"微信文章抓取失败（第 {i + 1}/{tries} 次）：{url}：{last_err}")
+                time.sleep(5 * (i + 1))
+                continue
+            if "js_content" not in html:
+                last_err = "页面里没有文章正文（js_content）"
+                log(f"微信文章抓取失败（第 {i + 1}/{tries} 次）：{url}：{last_err}")
+                time.sleep(5 * (i + 1))
+                continue
+            soup = BeautifulSoup(html, "html.parser")
+            content = soup.find("div", id="js_content")
+            text = content.get_text("\n") if content is not None else soup.get_text("\n")
+            lines = [ln.strip() for ln in text.splitlines()]
+            lines = [ln for ln in lines if ln]
+            return "\n".join(lines), html
+        except Exception as e:
+            last_err = e
+            log(f"微信文章抓取失败（第 {i + 1}/{tries} 次）：{url}：{e}")
+            time.sleep(5 * (i + 1))
+    return None, f"抓取失败：{url}：{last_err}"
+
+
+def parse_wechat_article(html):
+    """从微信文章 HTML 里按小节找配图（只看正文 div#js_content，按文档顺序走）。
+    返回 {"images": {"seasonal": url|None, "tasks": ..., "big": ..., "shard": ...},
+           "shard_kind": "黑石"|"红石"|None,
+           "shard_text": "黑石/红石小节的文字"}。
+    每个小节只取标题后第一张图；标题前面的封面图不要；附录（碎石日历）的图不要。
+    图片只认 mmbiz.qpic.cn（微信 CDN），data-src 优先于 src。"""
+    soup = BeautifulSoup(html, "html.parser")
+    content = soup.find("div", id="js_content")
+    if content is None:
+        content = soup
+    images = {"seasonal": None, "tasks": None, "big": None, "shard": None}
+    shard_kind = None
+    shard_lines = []
+    current = None
+    for node in content.descendants:
+        if isinstance(node, str):
+            t = node.strip()
+            if not t:
+                continue
+            section = None
+            m = WECHAT_NUMBERED_HEADER_RE.match(t)
+            if m:
+                # 带编号的小节标题，如“1、季蜡位置”“4、黑石：”
+                section = _wechat_section_of(m.group(1))
+                if section is None:
+                    # 编号标题但没认出小节：重置，避免把附录图算进上一节
+                    current = None
+                    continue
+            elif len(t) <= 10:
+                # 短的独立标题，如“季蜡位置”；只认开头就是关键词的，
+                # 避免“今日无落石”这类正文被误认成小节
+                for keyword, name in WECHAT_SECTION_KEYWORDS:
+                    if t.startswith(keyword):
+                        section = name
+                        break
+                if section is None and any(mk in t for mk in WECHAT_APPENDIX_MARKERS):
+                    section = "appendix"
+            elif any(mk in t for mk in WECHAT_APPENDIX_MARKERS):
+                section = "appendix"
+            if section == "appendix":
+                current = "appendix"
+                continue
+            if section:
+                current = section
+                if section == "shard":
+                    if "黑石" in t:
+                        shard_kind = "黑石"
+                    elif "红石" in t:
+                        shard_kind = "红石"
+                continue
+            if current == "shard":
+                shard_lines.append(t)
+        elif getattr(node, "name", None) == "img":
+            if current in images and images[current] is None:
+                src = node.get("data-src") or node.get("src") or ""
+                if "mmbiz.qpic.cn" in src:
+                    images[current] = src
+    return {
+        "images": images,
+        "shard_kind": shard_kind,
+        "shard_text": "\n".join(shard_lines),
+    }
+
+
+def parse_wechat_shard(shard_text, shard_kind):
+    """从微信文章黑石/红石小节的文字里解析落石。
+    文字如：①位置:暮土图一 / ②降落时间:9:08-10:00、14:08-15:00、19:08-20:00。
+    返回 dict（和 parse_shard 格式一致，时间用 en dash）或 None。
+    注意：位置按文章原文（“暮土图一”），板子上用的“暮土边陲荒漠”
+    是同一片地方的不同叫法，这里不擅自改名。"""
+    if not shard_text or not shard_kind:
+        return None
+    loc_m = re.search(r"位置[:：]\s*([^，,。\n]{1,20})", shard_text)
+    times = re.findall(r"(\d{1,2}:\d{2})\s*[-~–—]\s*(\d{1,2}:\d{2})", shard_text)
+    if not loc_m or not times:
+        return None
+    return {
+        "location": clean(loc_m.group(1)),
+        "kind": shard_kind,
+        "times": [f"{a}–{b}" for a, b in times],
+    }
+
+
+def download_wechat_images(section_images, out_dir):
+    """把微信文章按小节找出来的配图下载到 out_dir/assets/。
+    seasonal/tasks/big：有图就下载，没图就删旧图（不留昨天的图）；
+    shard：只有有图时才下载，没图时不动现有的 assets/shard.jpg
+    （落石位置图可能来自排期参考图，别删）。
+    返回 {图名: 页面里用的相对路径或 None}。"""
+    result = {}
+    # 图名 -> assets 文件名（页面模板里引用的是 bigcandles.jpg，不是 big.jpg）
+    labels = {"seasonal": "季蜡位置图", "tasks": "任务位置图", "big": "大蜡烛位置图"}
+    asset_names = {"seasonal": "seasonal", "tasks": "tasks", "big": "bigcandles"}
+    for name in ("seasonal", "tasks", "big"):
+        result[name] = download_article_image(
+            section_images.get(name), out_dir, asset_names[name], labels[name]
+        )
+    shard_url = section_images.get("shard")
+    if shard_url:
+        result["shard"] = download_article_image(shard_url, out_dir, "shard", "落石位置图")
+    else:
+        result["shard"] = None
+    return result
+
+
+def run_wechat_mode(url, out, today):
+    """微信文章模式：抓文章、按小节下载配图到 assets/、解析落石，
+    把结果 JSON 打印到 stdout。不生成 index.html（文章文字只有大纲，
+    任务和位置都在图片里，页面文字由 Muse 另外提供）。
+    返回 0=成功，1=失败。"""
+    out_dir = os.path.dirname(os.path.abspath(out))
+    if "mp.weixin.qq.com" not in url:
+        print(json.dumps(
+            {"ok": False, "error": "不是微信公众号文章链接", "url": url},
+            ensure_ascii=False, indent=2,
+        ))
+        return 1
+    text, html = fetch_wechat_article(url)
+    if html is None:
+        print(json.dumps(
+            {"ok": False, "error": text, "url": url},
+            ensure_ascii=False, indent=2,
+        ))
+        return 1
+    # 文章标题里有日期（如“2026.12.1 光遇每日任务”），有就用它，没有就用今天
+    article_date = today.isoformat()
+    dm = re.search(r"(\d{4})\.(\d{1,2})\.(\d{1,2})", text or "")
+    if dm:
+        try:
+            article_date = datetime(
+                int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+            ).date().isoformat()
+        except ValueError:
+            pass
+    parsed = parse_wechat_article(html)
+    shard = parse_wechat_shard(parsed["shard_text"], parsed["shard_kind"])
+    saved = download_wechat_images(parsed["images"], out_dir)
+    summary = {
+        "ok": True,
+        "url": url,
+        "date": article_date,
+        "shard": shard,
+        "images": saved,
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 # 当前季节；换季时改这里（同时检查下面的 EXTRA_EVENTS）。
 SEASON = "珍珠季"
 
@@ -1142,6 +1374,8 @@ def main():
     ap.add_argument("--test-data", default=None, help="用 JSON 数据直接生成，不联网")
     ap.add_argument("--parse-file", default=None, help="只解析一篇已保存的文章文本并打印 JSON")
     ap.add_argument("--article-url", default=None, help="直接解析指定文章 URL")
+    ap.add_argument("--wechat-url", default=None,
+                    help="微信公众号文章 URL：只下载配图到 assets/ 并打印 JSON，不生成 index.html")
     args = ap.parse_args()
 
     if args.date:
@@ -1169,6 +1403,11 @@ def main():
             f.write(html)
         log(f"已按测试数据生成 {args.out}")
         return 0
+
+    if args.wechat_url or (args.article_url and "mp.weixin.qq.com" in args.article_url):
+        # 微信文章模式：只下载配图 + 解析落石，不生成 index.html
+        wechat_url = args.wechat_url or args.article_url
+        return run_wechat_mode(wechat_url, args.out, today)
 
     data, url, html = None, None, None
     try:
