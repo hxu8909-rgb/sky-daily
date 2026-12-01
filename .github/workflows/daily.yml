@@ -2,6 +2,9 @@ name: 每日情报自动更新
 
 # 每天自动抓九游国服每日攻略，生成 index.html 并推送到 main，Pages 随即部署。
 # 不需要 Muse 推送，也不需要用户每天点确认。
+# 另外：Muse 推送一个 wechat-url.txt（里面是一篇微信公众号文章的链接）时，
+# 也会触发一次：只把文章里的配图下载到 assets/（不生成 index.html，
+# 页面文字由 Muse 另外推）。微信文章发现不了，只能由用户发链接。
 "on":
   schedule:
     # 00:00 UTC = 北京时间 08:00。00:00 系列文章在北京时间 00:00 已发布；
@@ -15,6 +18,11 @@ name: 每日情报自动更新
         description: "手动指定一篇九游文章 URL（可选，留空则自动发现今天的文章）"
         required: false
         type: string
+  push:
+    branches:
+      - main
+    paths:
+      - wechat-url.txt
 
 permissions:
   contents: write
@@ -36,7 +44,16 @@ jobs:
 
       - name: 生成今日情报
         run: |
-          if [ -n "${{ inputs.article_url }}" ]; then
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # wechat-url.txt 被推送时触发：只下载微信文章的配图，不生成 index.html。
+            # push 触发只可能来自 wechat-url.txt（paths 限定），但文件不存在或为空时跳过。
+            if [ ! -s wechat-url.txt ]; then
+              echo "wechat-url.txt 不存在或为空，跳过"
+              exit 0
+            fi
+            URL=$(tr -d '[:space:]' < wechat-url.txt)
+            python scripts/fetch_daily.py --wechat-url "$URL"
+          elif [ -n "${{ inputs.article_url }}" ]; then
             python scripts/fetch_daily.py --article-url "${{ inputs.article_url }}"
           else
             python scripts/fetch_daily.py
@@ -48,5 +65,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add index.html
           git add -A assets/ 2>/dev/null || true
-          git diff --cached --quiet || git commit -m "更新 $(date -u +%Y-%m-%d) 每日情报"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            git diff --cached --quiet || git commit -m "微信文章配图更新 $(date -u +%Y-%m-%d)"
+          else
+            git diff --cached --quiet || git commit -m "更新 $(date -u +%Y-%m-%d) 每日情报"
+          fi
           git push
