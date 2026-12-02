@@ -792,8 +792,10 @@ def parse_wechat_article(html):
             elif len(t) <= 10:
                 # 短的独立标题，如“季蜡位置”；只认开头就是关键词的，
                 # 避免“今日无落石”这类正文被误认成小节
+                # 标题可能被拆成“1”和“、季蜡位置”两个节点，先去掉开头的顿号再认
+                t2 = t.lstrip("、，,：: ")
                 for keyword, name in WECHAT_SECTION_KEYWORDS:
-                    if t.startswith(keyword):
+                    if t2.startswith(keyword):
                         section = name
                         break
                 if section is None and any(mk in t for mk in WECHAT_APPENDIX_MARKERS):
