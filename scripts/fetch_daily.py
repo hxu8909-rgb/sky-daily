@@ -428,22 +428,40 @@ def netease_shard_for_date(d):
 
 
 def parse_tasks(section):
+    """解析每日任务。返回 (tasks, notes)：tasks 是 4 条任务名（字符串列表），
+    notes 是 {任务名: 说明}——任务名后面常跟着一句位置/做法（如
+    「在沉船冥想」暮土沉船，沉船内中间一层），一并抓出来，页面上直接写清楚，
+    没图也能看懂。抓不到说明时该任务不在 notes 里，页面改用 task_description()。
+    任务名在「」里；00:00 系列会把任务名拆成多行（「 / 名字 / 」各占一行），
+    所以用 DOTALL 在整个小节里找，不按行处理。任务名里不含空格，顺手去掉换行。"""
     if section is None:
-        return None
-    # 任务名在「」里；00:00 系列会把任务名拆成多行（「 / 名字 / 」各占一行），
-    # 所以用 DOTALL 在整个小节里找，不按行处理。任务名里不含空格，顺手去掉换行。
+        return None, {}
     tasks = []
-    for m in re.finditer(r"「([^」]{2,60})」", section, re.DOTALL):
+    notes = {}
+    matches = list(re.finditer(r"「([^」]{2,60})」", section, re.DOTALL))
+    for i, m in enumerate(matches):
         name = re.sub(r"\s+", "", m.group(1))
         name = clean(name)
-        if name and name not in tasks:
-            tasks.append(name)
+        if not name or name in tasks:
+            continue
+        tasks.append(name)
+        # 说明 = 这个「」之后、下一个「 或下一节标题之前的那段文字
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(section)
+        raw = section[m.end():end]
+        # 去掉开头和结尾的编号（如开头的 "1、"、结尾的 "\n2、"——那是下一个任务的序号），
+        # 再去掉换行/多余空格，截到下一节标题（『...』）为止
+        raw = re.sub(r"^\s*\d+[、．.]\s*", "", raw)
+        raw = re.sub(r"\s*\d+[、．.]\s*$", "", raw)
+        raw = clean(raw).split("『")[0].strip()
+        # 只保留像样的一句说明：太短/太长/带「」的都不要，避免把无关文字带进来
+        if raw and 2 <= len(raw) <= 60 and "「" not in raw:
+            notes[name] = raw
         if len(tasks) >= 4:
             break
     if len(tasks) < 4:
         log(f"每日任务只解析到 {len(tasks)} 条（需要 4 条）：{tasks}")
-        return None
-    return tasks[:4]
+        return None, {}
+    return tasks[:4], notes
 
 
 def parse_seasonal(section):
@@ -607,8 +625,10 @@ def parse_article_text(text, today):
         if pub_date != (today.year, today.month, today.day):
             log(f"文章发布日期 {pub_date} 不是今天，弃用")
             return None
+    tasks, task_notes = parse_tasks(find_section(sections, "每日任务"))
     data = {
-        "tasks": parse_tasks(find_section(sections, "每日任务")),
+        "tasks": tasks,
+        "task_notes": task_notes,
         "seasonal_map": parse_seasonal(find_section(sections, "季节蜡烛")),
         "seasonal_spots": None,  # 来源文章里详细位置只有图片，文本解析不到
         "big_candles": parse_big_candles(find_section(sections, "大蜡烛")),
@@ -1209,7 +1229,8 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
         tasks_sub = f"共 {len(tasks)} 条 · 做完即止"
         parts = []
         for i, t in enumerate(tasks, 1):
-            desc = task_description(t)
+            # 说明优先用文章里任务名后面那句（位置/做法），没有才用通用匹配。
+            desc = (data.get("task_notes") or {}).get(t) or task_description(t)
             desc_html = f'\n      <p class="task-desc">{desc}</p>' if desc else ""
             parts.append(
                 '  <div class="task">\n'
