@@ -373,29 +373,52 @@ _NETEASE_SECOND_HALF = {  # 16-31 日
 }
 
 
+# 2026 年 12 月已公布落石日历（微博 @光遇Beta搬运工，经微信文章核对）：
+# 类型/星期与上面的排期规则一致，但地图与轮换推算不符，以日历的精确地点为准。
+# 只覆盖地点，时间仍用上面三窗口（红石第四窗口待 12 月 5 日文章核实）。
+_NETEASE_DEC_2026 = {
+    (2026, 12, 1): "暮土边陲荒漠",
+    (2026, 12, 5): "霞谷圆梦村",
+    (2026, 12, 6): "暮土失落方舟",
+    (2026, 12, 8): "云野蝴蝶平原",
+    (2026, 12, 12): "禁阁水母湾",
+    (2026, 12, 13): "云野圣岛",
+    (2026, 12, 15): "霞谷滑冰场",
+    (2026, 12, 16): "暮土远古战场",
+    (2026, 12, 18): "云野云顶浮石",
+    (2026, 12, 20): "霞谷雪隐峰",
+    (2026, 12, 23): "云野仙乡",
+    (2026, 12, 25): "霞谷圆梦村",
+    (2026, 12, 27): "禁阁水母湾",
+    (2026, 12, 30): "霞谷滑冰场",
+}
+
+
 def netease_shard_for_date(d):
     """国服提前落石排期。d 是 datetime.date。
     返回 None=当天无落石；dict=落石，格式和 parse_shard 一致
     （{"location": ..., "kind": "红石"|"黑石", "times": ["07:08–08:00", ...]}，
     时间里的连接符是 en dash，和 parse_shard 的格式一致）。
-    地图只写中文名；只有 2026-12-01 知道具体落点（暮土破碎神庙）。"""
+    地图只写中文名；2026 年 12 月用已公布日历的精确地点，其他月份用轮换推算。"""
     table = _NETEASE_FIRST_HALF if d.day <= 15 else _NETEASE_SECOND_HALF
     entry = table.get(d.weekday())
     if entry is None:
         return None
     kind, windows = entry
-    # 数本月到今天为止的落石日，定地图（每月第一个落石日是暮土）
-    count = 0
-    cur = d.replace(day=1)
-    while cur <= d:
-        t = _NETEASE_FIRST_HALF if cur.day <= 15 else _NETEASE_SECOND_HALF
-        if cur.weekday() in t:
-            count += 1
-        cur += timedelta(days=1)
-    realm = NETEASE_REALM_CYCLE[(count - 1) % len(NETEASE_REALM_CYCLE)]
-    if (d.year, d.month, d.day) == (2026, 12, 1):
-        location = "暮土破碎神庙"
+    # 2026 年 12 月有已公布日历，以日历的精确地点为准
+    key = (d.year, d.month, d.day)
+    if key in _NETEASE_DEC_2026:
+        location = _NETEASE_DEC_2026[key]
     else:
+        # 数本月到今天为止的落石日，定地图（每月第一个落石日是暮土）
+        count = 0
+        cur = d.replace(day=1)
+        while cur <= d:
+            t = _NETEASE_FIRST_HALF if cur.day <= 15 else _NETEASE_SECOND_HALF
+            if cur.weekday() in t:
+                count += 1
+            cur += timedelta(days=1)
+        realm = NETEASE_REALM_CYCLE[(count - 1) % len(NETEASE_REALM_CYCLE)]
         location = realm
     return {
         "location": location,
@@ -472,6 +495,72 @@ def parse_furniture(section):
         "items": items,
         "refresh_in": r.group(1) if r else "",
     }
+
+
+# 家具中文名 → 仓库里 assets/furniture/ 的图标文件名。
+# 图标来自 Sky wiki 筑巢工坊轮换表（prop-icon），家具本身国服国际服一样。
+# 只有文件已传到仓库的那周才显示图标；没传的周自动只显示文字，不报错。
+# 每周家具换了，先把那周的图标传到 assets/furniture/，再跑自动更新。
+FURNITURE_ICONS = {
+    # 第 7 周（2026-12-01 起，图标已传）
+    "宽单人沙发": "sofa-side.png",
+    "长形茶台": "long-table.png",
+    "浴桶": "small-bathtub.png",
+    "方框中地毯": "solid-rug.png",
+    # 第 2 周
+    "小靠背板凳": "chair.png",
+    "置物架": "tall-shelf.png",
+    "致梵高椅子": "arles-bedroom-chair.png",
+    "致梵高杂物桌": "arles-bedroom-table.png",
+    # 第 3 周
+    "双人沙发": "bench.png",
+    "带抽屉长桌": "desk.png",
+    "拼色靠垫": "pillow-two-colors.png",
+    "致梵高收纳箱": "arles-crate.png",
+    "致梵高床": "arles-bedroom-bed.png",
+    # 第 4 周
+    "扁长桌柜": "console-table.png",
+    "折叠毛巾": "folded-cloth.png",
+    "条纹小地毯": "stripes-rug.png",
+    "致梵高写信台": "arles-console-table.png",
+    "致梵高画具收纳盒": "arles-painting-set.png",
+    "单人沙发": "armchair.png",
+    # 第 5 周
+    "3人沙发": "loveseat.png",
+    "方形矮桌": "round-dining-table.png",
+    "绿植": "plant-stand.png",
+    "箭头纹小地毯": "classic-rug.png",
+    "致梵高摇椅": "arles-rocking-chair.png",
+    "致梵高书桌": "arles-desk.png",
+    # 第 6 周
+    "转角沙发": "sofa-corner.png",
+    "方形茶台": "square-dining-table.png",
+    "三角壁灯": "wall-sconce.png",
+    "致梵高玻璃罩灯": "arles-oil-lamp.png",
+    "半圆小地毯": "half-circle-rug.png",
+}
+
+
+def attach_furniture_icons(furniture, out_dir):
+    """把家具 items 里的文字条目换成带图标的 dict（有图标文件时才换）。
+    furniture 是 parse_furniture 的返回值；out_dir 是 index.html 所在目录，
+    用来确认 assets/furniture/<图标> 是否已在仓库里。没图标的条目保持文字。"""
+    if not furniture or not furniture.get("items"):
+        return furniture
+    furn_dir = os.path.join(out_dir, "assets", "furniture")
+    new_items = []
+    for it in furniture["items"]:
+        if isinstance(it, dict):
+            new_items.append(it)
+            continue
+        name = re.sub(r"（[^）]*）$", "", it).strip()
+        fname = FURNITURE_ICONS.get(name)
+        if fname and os.path.exists(os.path.join(furn_dir, fname)):
+            new_items.append({"name": it, "img": f"assets/furniture/{fname}"})
+        else:
+            new_items.append(it)
+    furniture["items"] = new_items
+    return furniture
 
 
 def parse_events(sections):
@@ -606,6 +695,13 @@ def parse_shard_image_url(html):
     return parse_section_image_url(html, "shard")
 
 
+def parse_big_image_url(html):
+    """从文章 HTML 里找大蜡烛小节的第一张配图（位置图）。找不到返回 None。
+    九游 GM 文章的大蜡小节一般有 5 张图，第一张是四格拼图（当天所有大蜡堆
+    都在上面），取第一张就够了。00:00 系列文章没有配图，返回 None 是正常的。"""
+    return parse_section_image_url(html, "big")
+
+
 def _download_bytes(url, tries=2):
     last_err = None
     for i in range(tries):
@@ -680,6 +776,13 @@ def download_shard_image(img_url, out_dir):
     成功返回页面里用的相对路径，失败返回 None（卡片只显示文字）。
     没有新图时删掉旧图，避免页面显示昨天的图。"""
     return download_article_image(img_url, out_dir, "shard", "落石位置图")
+
+
+def download_big_image(img_url, out_dir):
+    """把大蜡烛位置图下载到 out_dir/assets/bigcandles.jpg，压成一张小图。
+    成功返回页面里用的相对路径，失败返回 None（卡片只显示文字）。
+    没有新图时删掉旧图，避免页面显示昨天的图。"""
+    return download_article_image(img_url, out_dir, "bigcandles", "大蜡烛位置图")
 
 
 # ---- 微信公众号文章（手动备用源）----
@@ -1530,9 +1633,17 @@ def main():
         url = None
     seasonal_img = None
     shard_img = None
+    big_img = None
     if html and data is not None:
         out_dir = os.path.dirname(os.path.abspath(args.out))
         seasonal_img = download_seasonal_image(parse_seasonal_image_url(html), out_dir)
+        # 大蜡烛位置图：九游 GM 文章大蜡小节第一张就是四格拼图（当天所有大蜡堆），
+        # 00:00 系列没有配图时返回 None，卡片只显示文字。
+        big_img = download_big_image(parse_big_image_url(html), out_dir)
+        # 家具图标：文章只给文字，图标按中文名从仓库 assets/furniture/ 里配，
+        # 有文件的才显示图标，没文件的保持文字。
+        if data.get("furniture"):
+            data["furniture"] = attach_furniture_icons(data["furniture"], out_dir)
         # 落石图：只有今天确实有落石（文章或排期给了 dict）才取；
         # 没文章（排期）时没有图可取，卡片只显示文字，不编造。
         if isinstance(data.get("shard"), dict):
@@ -1544,12 +1655,12 @@ def main():
         if ref_url:
             out_dir = os.path.dirname(os.path.abspath(args.out))
             shard_img = download_shard_image(ref_url, out_dir)
-    html = render_html(data, date_line(today), url, seasonal_img, shard_img)
+    html = render_html(data, date_line(today), url, seasonal_img, shard_img, None, big_img)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
     log(f"已生成 {args.out}（任务={data.get('tasks')}, 季蜡={data.get('seasonal_map')}, "
         f"大蜡={data.get('big_candles')}, 红石={data.get('shard')}, 活动={len(data.get('events') or [])} 条，"
-        f"季蜡图={seasonal_img}，落石图={shard_img}）")
+        f"季蜡图={seasonal_img}，落石图={shard_img}，大蜡图={big_img}）")
     return 0
 
 
