@@ -363,19 +363,22 @@ NETEASE_REALM_CYCLE = ["暮土", "禁阁", "雨林", "霞谷", "云野"]
 # weekday()：周一=0 … 周日=6。值是 (kind, [(开始, 结束), ...])。
 _NETEASE_FIRST_HALF = {  # 1-15 日
     1: ("黑石", [("09:08", "10:00"), ("14:08", "15:00"), ("19:08", "20:00")]),  # 周二
-    5: ("红石", [("10:08", "11:00"), ("14:08", "15:00"), ("22:08", "23:00")]),  # 周六
-    6: ("红石", [("07:08", "08:00"), ("13:08", "14:00"), ("19:08", "20:00")]),  # 周日
+    # 红石 4 窗口：12 月 5 日（周六）文章核实为 10:08、14:08、19:08、22:08，
+    # 与十二月碎石日历（@光遇Beta搬运工）一致；周日、周五的第四窗口同按日历。
+    5: ("红石", [("10:08", "11:00"), ("14:08", "15:00"), ("19:08", "20:00"), ("22:08", "23:00")]),  # 周六
+    6: ("红石", [("07:08", "08:00"), ("13:08", "14:00"), ("19:08", "20:00"), ("21:08", "22:00")]),  # 周日
 }
 _NETEASE_SECOND_HALF = {  # 16-31 日
     2: ("黑石", [("09:08", "10:00"), ("15:08", "16:00"), ("21:08", "22:00")]),  # 周三
-    4: ("红石", [("11:08", "12:00"), ("17:08", "18:00"), ("23:08", "24:00")]),  # 周五
-    6: ("红石", [("07:08", "08:00"), ("13:08", "14:00"), ("19:08", "20:00")]),  # 周日
+    4: ("红石", [("11:08", "12:00"), ("17:08", "18:00"), ("21:08", "22:00"), ("23:08", "24:00")]),  # 周五
+    6: ("红石", [("07:08", "08:00"), ("13:08", "14:00"), ("19:08", "20:00"), ("21:08", "22:00")]),  # 周日
 }
 
 
 # 2026 年 12 月已公布落石日历（微博 @光遇Beta搬运工，经微信文章核对）：
 # 类型/星期与上面的排期规则一致，但地图与轮换推算不符，以日历的精确地点为准。
-# 只覆盖地点，时间仍用上面三窗口（红石第四窗口待 12 月 5 日文章核实）。
+# 红石第四窗口已由 12 月 5 日（周六）文章核实（10:08、14:08、19:08、22:08），
+# 周日、周五的第四窗口（21:08）同按日历，已接进上面三张表。
 _NETEASE_DEC_2026 = {
     (2026, 12, 1): "暮土边陲荒漠",
     (2026, 12, 5): "霞谷圆梦村",
@@ -742,15 +745,19 @@ def download_article_image(img_url, out_dir, name, label):
     name：文件名（不含扩展名），如 \"seasonal\" / \"shard\"；
     label：日志里用的名字，如 \"季蜡位置图\" / \"落石位置图\"。
     成功返回页面里用的相对路径，失败返回 None（页面只写文字，不显示坏图）。
-    没有新图时删掉旧图，避免页面显示昨天的图。"""
+    注意（2026-12-05 Reed 定）：永远不删旧图——只有新图成功下载下来才替换；
+    没新图（文章没配图、下载失败）时留着原来的图，不删。之前先删后下的做法
+    会在后面某次跑到没图的文章时把图全删光，今天 12:59 那次就是这么丢的。"""
     assets_dir = os.path.join(out_dir, "assets")
     os.makedirs(assets_dir, exist_ok=True)
     jpg_path = os.path.join(assets_dir, f"{name}.jpg")
     png_path = os.path.join(assets_dir, f"{name}.png")
-    for p in (jpg_path, png_path):
-        if os.path.exists(p):
-            os.remove(p)
     if not img_url:
+        # 没新图：留着原来的，不删。返回现有图的路径（有的话），没有返回 None。
+        if os.path.exists(jpg_path):
+            return f"assets/{name}.jpg"
+        if os.path.exists(png_path):
+            return f"assets/{name}.png"
         return None
     data = _download_bytes(img_url)
     if data is None:
@@ -761,11 +768,25 @@ def download_article_image(img_url, out_dir, name, label):
         log("直连图片失败，改走图片代理重试")
         data = _download_bytes(proxy_url)
     if data is None:
+        # 下载失败：留着原来的图，不删。
+        log(f"{label}下载失败，保留原图")
+        if os.path.exists(jpg_path):
+            return f"assets/{name}.jpg"
+        if os.path.exists(png_path):
+            return f"assets/{name}.png"
         return None
     if not (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:2] == b"\xff\xd8"
             or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")):
         log("下载到的不是图片，放弃")
+        if os.path.exists(jpg_path):
+            return f"assets/{name}.jpg"
+        if os.path.exists(png_path):
+            return f"assets/{name}.png"
         return None
+    # 新图拿到了，才删旧图、写新图。
+    for p in (jpg_path, png_path):
+        if os.path.exists(p):
+            os.remove(p)
     try:
         from PIL import Image
         import io
