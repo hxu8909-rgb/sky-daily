@@ -1661,6 +1661,12 @@ def main():
                     if today_str in existing and "mp.weixin.qq.com" in existing:
                         log(f"今日页面已是微信来源（{today_str}），跳过九游抓取")
                         return 0
+                    # 手动修正保护：若今天的页面已被人工按游戏内实际改过
+                    # （页面里带有“手动修正”标记），定时任务不再用文章覆盖，
+                    # 避免把改对的任务又冲回转载文章的错版。
+                    if today_str in existing and "手动修正" in existing:
+                        log(f"今日页面已手动修正（{today_str}），跳过九游抓取")
+                        return 0
                 except Exception as e:
                     log(f"读取现有页面失败，继续抓取：{e}")
             data, url, html = fetch_today_data(today)
