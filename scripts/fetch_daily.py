@@ -528,6 +528,11 @@ FURNITURE_ICONS = {
     "长形茶台": "long-table.png",
     "浴桶": "small-bathtub.png",
     "方框中地毯": "solid-rug.png",
+    # 第 8 周（2026-12-07 起，图标已传）
+    "正方床头柜": "kitchen-drawers.png",
+    "长方茶台": "coffee-table.png",
+    "堆叠蜡烛灯": "candle-light.png",
+    "条纹中地毯": "medium-stripes-rug.png",
     # 第 2 周
     "小靠背板凳": "chair.png",
     "置物架": "tall-shelf.png",
