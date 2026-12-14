@@ -305,13 +305,18 @@ HEADER_RE = re.compile(r"[『【][^『』【】\n]{1,16}[』】]")
 
 
 def split_sections(text):
-    """按『…』/【…】小标题把正文切成 {标题: 内容}。"""
+    """按『…』/【…】小标题把正文切成 {标题: 内容}。
+    同一标题出现两次时合并内容（2026-12-14 文章『日程提醒』连写两次，
+    第一个后面是空的、家具在第二个后面；只留第一个会把家具解析成空）。"""
     headers = [(m.start(), m.end(), m.group(0)) for m in HEADER_RE.finditer(text)]
     sections = {}
     for i, (s, e, h) in enumerate(headers):
         end = headers[i + 1][0] if i + 1 < len(headers) else len(text)
         body = text[e:end].strip()
-        sections.setdefault(h, body)
+        if h in sections and sections[h] and body and body not in sections[h]:
+            sections[h] = sections[h] + "\n" + body
+        elif h not in sections or not sections[h]:
+            sections[h] = body
     return sections
 
 
@@ -486,6 +491,9 @@ def parse_big_candles(section):
     # 按文章里出现的顺序排
     found.sort(key=lambda n: section.find(n))
     if not found:
+        # 文章只写「全图」、不逐个列地图时（2026-12-14），全图就是五张图都有
+        if "全图" in section:
+            return {"maps": list(MAPS), "is_full": True}
         return None
     is_full = ("全图" in section) or set(found) == ALL_MAPS
     return {"maps": found, "is_full": is_full}
@@ -533,6 +541,11 @@ FURNITURE_ICONS = {
     "长方茶台": "coffee-table.png",
     "堆叠蜡烛灯": "candle-light.png",
     "条纹中地毯": "medium-stripes-rug.png",
+    # 第 9 周（2026-12-14 起，图标已传；中文名按 2026-12-14 九游/233/荣耀文章）
+    "厨具套装壁挂": "wall-pot-rack.png",
+    "带盖方盒": "closed-box.png",
+    "洗漱台": "washstand.png",
+    "格纹中地毯": "medium-diamonds-rug.png",
     # 第 2 周
     "小靠背板凳": "chair.png",
     "置物架": "tall-shelf.png",
