@@ -1127,11 +1127,32 @@ TASK_LOCATION_GUIDES = [
         "alt": "档案阁正中间平台上的智慧长者",
     },
     {
+        "match": ("老练音乐家", "需要"),
+        "note": "霞谷圆梦村：亭子右边光门进入，老练音乐家在冰面上，"
+                "点他头上的图标领任务，按指引完成。",
+        "img": "",
+        "alt": "",
+    },
+    {
+        "match": ("老练音乐家",),
+        "note": "霞谷圆梦村剧场入口左侧塔楼后，沿塔楼后的楼梯上去，"
+                "就是老练音乐家，点燃重温回忆。",
+        "img": "assets/task-locations/village-theater-mellow-musician.jpg",
+        "alt": "圆梦村剧场入口左侧塔楼后楼梯上的老练音乐家",
+    },
+    {
+        "match": ("焦虑渔夫",),
+        "note": "暮土大厅右侧码头乘船进藏宝岛礁，焦虑渔夫在主岛左侧岛屿的"
+                "礁石背面（需先收集潜海季先祖）。",
+        "img": "assets/task-locations/treasure-reef-anxious-angler.jpg",
+        "alt": "藏宝岛礁左侧礁石背面的焦虑渔夫路线图",
+    },
+    {
         "match": ("禁阁四层", "浮空平台"),
         "note": "禁阁四层，雨林星图右边浮空平台上。点燃蜡烛做祈祷动作，"
                 "等中间石碑完全变白，先祖出现后重温回忆。",
-        "img": "",
-        "alt": "",
+        "img": "assets/task-locations/vault-meditating-monastic.jpg",
+        "alt": "禁阁四层浮空平台石碑路线图",
     },
 ]
 
