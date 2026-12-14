@@ -1114,6 +1114,37 @@ def task_description(task):
     return ""
 
 
+# 任务说明说清楚 + 位置配图（2026-12-14 Reed 要求）：文章说明太简略时，
+# 按已核实的位置展开成能照着走的路线；有位置图的任务在说明下方配图。
+# 只收录核实过的位置：match 关键词全部出现在任务名/文章说明里才套用，
+# 对不上就不改说明、不配图，绝不猜位置。img 是仓库内本地文件路径。
+TASK_LOCATION_GUIDES = [
+    {
+        "match": ("智慧长者",),
+        "note": "禁阁一层大厅右手边双人门（两人同时点火开门），进档案阁，"
+                "正中间方形平台上的智慧长者，点燃重温回忆。",
+        "img": "assets/task-locations/vault-archive-wise-grandparent.jpg",
+        "alt": "档案阁正中间平台上的智慧长者",
+    },
+    {
+        "match": ("禁阁四层", "浮空平台"),
+        "note": "禁阁四层，雨林星图右边浮空平台上。点燃蜡烛做祈祷动作，"
+                "等中间石碑完全变白，先祖出现后重温回忆。",
+        "img": "",
+        "alt": "",
+    },
+]
+
+
+def task_location_guide(task, note):
+    """任务名/文章说明命中已核实位置时返回路线说明+配图，否则 None。"""
+    text = f"{task} {note or ''}"
+    for guide in TASK_LOCATION_GUIDES:
+        if all(k in text for k in guide["match"]):
+            return guide
+    return None
+
+
 def _parse_date_str(date_str):
     """从 "2026年11月30日 星期一 · 国服" 里拆出 (年, 月, 日, 星期, date 对象)。
     解析失败时用北京时间今天，并把整串当作显示日期。"""
@@ -1219,6 +1250,7 @@ CSS = """  * { box-sizing: border-box; margin: 0; padding: 0; }
   .seasonal-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .shard-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .tasks-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
+  .task-location-img { width: 100%; border-radius: 12px; margin-top: 8px; display: block; }
   .big-img { width: 100%; border-radius: 12px; margin-top: 14px; display: block; }
   .furn-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
   .furn-row { display: flex; align-items: center; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 8px 14px 8px 8px; font-size: 15px; }
@@ -1268,14 +1300,23 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
         tasks_sub = f"共 {len(tasks)} 条 · 做完即止"
         parts = []
         for i, t in enumerate(tasks, 1):
-            # 说明优先用文章里任务名后面那句（位置/做法），没有才用通用匹配。
-            desc = (data.get("task_notes") or {}).get(t) or task_description(t)
+            # 说明优先用已核实的位置路线（说清楚在哪、怎么走），其次文章里
+            # 任务名后面那句（位置/做法），没有才用通用匹配。有位置图就配图。
+            note = (data.get("task_notes") or {}).get(t)
+            guide = task_location_guide(t, note)
+            desc = (guide or {}).get("note") or note or task_description(t)
             desc_html = f'\n      <p class="task-desc">{desc}</p>' if desc else ""
+            img_html = ""
+            if guide and guide.get("img"):
+                img_html = (
+                    f'\n      <img class="task-location-img" src="{guide["img"]}"'
+                    f' alt="{guide.get("alt") or "任务位置"}">'
+                )
             parts.append(
                 '  <div class="task">\n'
                 f'    <span class="num">{i}</span>\n'
                 '    <div>\n'
-                f'      <p class="task-title">{t}</p>{desc_html}\n'
+                f'      <p class="task-title">{t}</p>{desc_html}{img_html}\n'
                 "    </div>\n"
                 "  </div>"
             )
