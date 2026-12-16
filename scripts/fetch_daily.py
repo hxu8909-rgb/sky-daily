@@ -1792,6 +1792,16 @@ def main():
     big_img = None
     if html and data is not None:
         out_dir = os.path.dirname(os.path.abspath(args.out))
+        # 记录下载前三张图的状态，下载后没变的说明是昨天的旧图
+        # （文章没配图或下载失败时 download_* 会保留旧图并返回其路径）。
+        def _img_state(name):
+            for ext in ("jpg", "png"):
+                p = os.path.join(out_dir, "assets", f"{name}.{ext}")
+                if os.path.exists(p):
+                    st = os.stat(p)
+                    return (st.st_mtime_ns, st.st_size)
+            return None
+        _before = {n: _img_state(n) for n in ("seasonal", "bigcandles", "shard")}
         seasonal_img = download_seasonal_image(parse_seasonal_image_url(html), out_dir)
         # 大蜡烛位置图：九游 GM 文章大蜡小节第一张就是四格拼图（当天所有大蜡堆），
         # 00:00 系列没有配图时返回 None，卡片只显示文字。
@@ -1804,6 +1814,55 @@ def main():
         # 没文章（排期）时没有图可取，卡片只显示文字，不编造。
         if isinstance(data.get("shard"), dict):
             shard_img = download_shard_image(parse_shard_image_url(html), out_dir)
+        # 多方核对补图（2026-12-16 Reed 要求）：主源文章没配图/下载失败时，
+        # 三张图会留着昨天的旧图冒充今天的。先去其他来源（233/荣耀）
+        # 的当天文章里找图补上；补不到就宁可页面不显示图，也不显示错地图的旧图
+        # （文件本身不删，只是不引用）。
+        _stale = {n for n in ("seasonal", "bigcandles", "shard")
+                  if _img_state(n) == _before[n] and _before[n] is not None}
+        if _stale and not args.article_url:
+            log(f"主源没拿到新图：{sorted(_stale)}，去其他来源补图")
+            _parsers = {"seasonal": (parse_seasonal_image_url, download_seasonal_image),
+                        "bigcandles": (parse_big_image_url, download_big_image),
+                        "shard": (parse_shard_image_url, download_shard_image)}
+            _alt_urls = []
+            try:
+                _alt_urls += discover_233_article(today.month, today.day)
+            except Exception as e:
+                log(f"233 发现失败：{e}")
+            try:
+                _hu = discover_honor_article(today.month, today.day)
+                if _hu:
+                    _alt_urls.append(_hu)
+            except Exception as e:
+                log(f"荣耀发现失败：{e}")
+            for _alt in _alt_urls:
+                if not _stale:
+                    break
+                if _alt == url:
+                    continue
+                try:
+                    _alt_html = fetch(_alt)
+                except Exception as e:
+                    log(f"补图来源抓取失败 {_alt}：{e}")
+                    continue
+                for _name in list(_stale):
+                    _parse, _dl = _parsers[_name]
+                    _img_url = _parse(_alt_html)
+                    if _img_url:
+                        _dl(_img_url, out_dir)
+                        if _img_state(_name) != _before[_name]:
+                            log(f"已从 {_alt} 补上 {_name} 图")
+                            _stale.discard(_name)
+            if "seasonal" in _stale:
+                log("季蜡图仍是旧图，页面不显示，避免错地图")
+                seasonal_img = None
+            if "bigcandles" in _stale:
+                log("大蜡图仍是旧图，页面不显示，避免错地图")
+                big_img = None
+            if "shard" in _stale:
+                log("落石图仍是旧图，页面不显示，避免错地点")
+                shard_img = None
     # 文章没给落石图时，用该落点的参考图（如果有）；文章图优先，参考图只做备用。
     # 参考图也要下载到本地 assets/ 再引用，不用外链——外链在微信内置浏览器里加载不出来。
     if shard_img is None and isinstance(data.get("shard"), dict):
