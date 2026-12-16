@@ -1154,6 +1154,34 @@ TASK_LOCATION_GUIDES = [
         "img": "assets/task-locations/vault-meditating-monastic.jpg",
         "alt": "禁阁四层浮空平台石碑路线图",
     },
+    {
+        "match": ("拱桥左边洞口",),
+        "note": "雨林荧光森林（蘑菇图），往出口方向沿河飞，靠近出口的拱桥"
+                "左边隧道洞口里是娇嗔搬运工，点燃重温回忆。",
+        "img": "assets/task-locations/forest-pouty-porter.jpg",
+        "alt": "雨林拱桥左边洞口娇嗔搬运工路线图",
+    },
+    {
+        "match": ("娇嗔搬运工",),
+        "note": "雨林荧光森林（蘑菇图），往出口方向沿河飞，靠近出口的拱桥"
+                "左边隧道洞口里是娇嗔搬运工，点燃重温回忆。",
+        "img": "assets/task-locations/forest-pouty-porter.jpg",
+        "alt": "雨林拱桥左边洞口娇嗔搬运工路线图",
+    },
+    {
+        "match": ("树桩旁",),
+        "note": "雨林荧光森林（蘑菇图），拱桥右边树桩旁隐蔽洞口，"
+                "烧开洞口的黑暗植物进去，躲猫猫拓荒者在洞里，点燃重温回忆。",
+        "img": "assets/task-locations/forest-hide-seek-pioneer.jpg",
+        "alt": "雨林拱桥右边树桩旁洞口躲猫猫拓荒者路线图",
+    },
+    {
+        "match": ("躲猫猫拓荒者",),
+        "note": "雨林荧光森林（蘑菇图），拱桥右边树桩旁隐蔽洞口，"
+                "烧开洞口的黑暗植物进去，躲猫猫拓荒者在洞里，点燃重温回忆。",
+        "img": "assets/task-locations/forest-hide-seek-pioneer.jpg",
+        "alt": "雨林拱桥右边树桩旁洞口躲猫猫拓荒者路线图",
+    },
 ]
 
 
