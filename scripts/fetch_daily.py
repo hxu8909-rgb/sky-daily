@@ -333,7 +333,7 @@ def find_section(sections, keyword):
 
 
 def clean(s):
-    return s.replace("*", "").strip() if s else s
+    return s.replace("*", "").replace("点击查看大图", "").strip() if s else s
 
 
 def parse_shard(section):
@@ -1085,6 +1085,9 @@ EXTRA_EVENTS = [
     {"title": SEASON, "start": None, "end": None,
      "note_upcoming": "",
      "note_ongoing": "当前季节进行中，季节蜡烛按上方位置每日刷新。"},
+    {"title": "宴会节", "start": "2026-12-19", "end": "2027-01-08",
+     "note_upcoming": "12月19日 – 1月8日 · 还没开始。",
+     "note_ongoing": "12月19日 – 1月8日 · 每日代币在圆梦村礼物台挂机或爱丽丝咖啡屋做任务拿。"},
     {"title": "时装节", "start": "2026-12-03", "end": "2026-12-16",
      "note_upcoming": "12月3日 – 12月16日 · 还没开始，先攒蜡烛。",
      "note_ongoing": "12月3日 – 12月16日 · 进行中。"},
