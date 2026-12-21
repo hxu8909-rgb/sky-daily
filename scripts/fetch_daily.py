@@ -546,6 +546,10 @@ FURNITURE_ICONS = {
     "带盖方盒": "closed-box.png",
     "洗漱台": "washstand.png",
     "格纹中地毯": "medium-diamonds-rug.png",
+    # 第 10 周（2026-12-21 起，图标已传；中文名按 2026-12-21 文章）
+    "无盖方盒": "empty-box.png",
+    "梳妆镜": "wall-mirror.png",
+    "双菱格纹中地毯": "medium-argyle-rug.png",
     # 第 2 周
     "小靠背板凳": "chair.png",
     "置物架": "tall-shelf.png",
