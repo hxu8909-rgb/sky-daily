@@ -550,6 +550,10 @@ FURNITURE_ICONS = {
     "无盖方盒": "empty-box.png",
     "梳妆镜": "wall-mirror.png",
     "双菱格纹中地毯": "medium-argyle-rug.png",
+    # 第 11 周（2026-12-28 起，图标已传；中文名按 2026-12-28 九游文章）
+    "杯子壁挂": "wall-mug-rack.png",
+    "毛巾壁挂": "wall-towel-rack.png",
+    "圆形中地毯": "medium-circle-rug.png",
     # 第 2 周
     "小靠背板凳": "chair.png",
     "置物架": "tall-shelf.png",
@@ -1153,6 +1157,14 @@ TASK_LOCATION_GUIDES = [
                 "礁石背面（需先收集潜海季先祖）。",
         "img": "assets/task-locations/treasure-reef-anxious-angler.jpg",
         "alt": "藏宝岛礁左侧礁石背面的焦虑渔夫路线图",
+    },
+    {
+        "match": ("笨拙水手",),
+        "note": "暮土大厅右侧码头坐船前往藏宝岛礁，笨拙水手在船后方小岛的"
+                "陶罐旁（需先收集潜海季笨拙水手先祖）。点他头上的图标开启任务，"
+                "再点自己头上的音符打开乐器，跟随乐谱演奏，或直接点右上角叉关闭即可完成。",
+        "img": "assets/task-locations/treasure-reef-bumbling-boatswain.jpg",
+        "alt": "藏宝岛礁船后方小岛陶罐旁的笨拙水手路线图",
     },
     {
         "match": ("禁阁四层", "浮空平台"),
