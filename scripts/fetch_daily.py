@@ -21,8 +21,9 @@
 文本解析不到，所以把那张位置图下载下来附在页面上（assets/seasonal.jpg，
 下载失败时只写地图并附原文链接）。落石小节后也有一张位置图，同样下载下来
 附在落石卡片里（assets/shard.jpg）；没有图或下载失败时卡片只显示文字。
-国服落石还有一份提前排期（netease_shard_for_date）：文章没出或文章没给落石时
-用排期补上；排期没有图，卡片只显示文字。00:00 系列文章没有配图，
+落石只认当天文章：文章没出就整页待更新，落石的类型、时间、地点都不
+用排期推算填充（2027-01-02 Reed：「没有消息就不要瞎搞」「时间你又
+不知道为啥要瞎搞」）。00:00 系列文章没有配图，
 图片只在 GM 系列（和荣耀帖子）有。
 图片直连九游 CDN（cdn.9game.cn）有时连不上，失败时改走 images.weserv.nl 代理再试。
 
@@ -1477,9 +1478,9 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
                 shard_icon_cls = "icon-red"
         else:
             shard_body = '  <p class="empty">待更新</p>'
-            shard_title = "红石"
+            shard_title = "落石"
             shard_icon = ICON_SHARD
-            shard_icon_cls = "icon-red"
+            shard_icon_cls = "icon-grey"
         shard_html = (
             '\n  <section class="card" id="shard">\n'
             '    <div class="sec-head">\n'
@@ -1642,35 +1643,21 @@ def render_html(data, date_str, source_url=None, seasonal_img=None, shard_img=No
 
 
 def _apply_shard_schedule(data, today):
-    """把国服提前落石排期并进文章数据。
-    文章里解析到了落石（红石或黑石）就以文章为准（具体落点最准）；
-    文章没解析到落石（shard 为 None：无落石）就用排期；
-    文章和排期类型不一致时往 stderr 记一条警告，但仍以文章为准。"""
-    sched = netease_shard_for_date(today)
-    shard = data.get("shard")
-    if isinstance(shard, dict):
-        if sched is None or sched.get("kind") != shard.get("kind"):
-            print(
-                f"[fetch_daily] 警告：文章落石是{shard.get('kind')}，"
-                f"排期是{sched.get('kind') if sched else '无落石'}，以文章为准",
-                file=sys.stderr, flush=True,
-            )
-        return data
-    if shard is None:
-        data["shard"] = sched
-        if sched is not None:
-            log(f"文章没给落石，用国服排期：{sched['kind']} {sched['location']}")
+    """落石只认当天文章，不用排期推算填充。
+    文章解析到落石就用文章的；文章说今日无落石（None）就不写落石节；
+    文章没给落石节（"UNKNOWN"）就写待更新。类型、时间、地点一律不推算
+    （2027-01-02 Reed：「没有消息就不要瞎搞」）。"""
     return data
 
 
 def _no_article_data(today):
-    """两个来源都没有当天文章时的数据：其余字段全待更新，落石用国服排期。"""
+    """没有当天文章时的数据：全部待更新，落石也待更新，不推算。"""
     return {
         "tasks": None,
         "seasonal_map": None,
         "seasonal_spots": None,
         "big_candles": None,
-        "shard": netease_shard_for_date(today),
+        "shard": "UNKNOWN",
         "events": [],
     }
 
@@ -1678,9 +1665,9 @@ def _no_article_data(today):
 def fetch_today_data(today):
     """先找九游（主源），九游没有今天的文章才找 233乐园（第二备选），
     233 也没有再找荣耀社区（第三备选）。
-    落石一律再过一遍国服提前排期（见 _apply_shard_schedule）。
-    返回 (data, url, html)；三个来源都没有时也返回一份数据
-    （其余字段全是 None，只有落石来自排期），url/html 为 None。"""
+    落石只认文章，不推算（见 _apply_shard_schedule）。
+    返回 (data, url, html)；三个来源都没有时返回全待更新的数据，
+    url/html 为 None。"""
     m, d = today.month, today.day
     url, series = discover_article(m, d)
     if url:
@@ -1703,12 +1690,12 @@ def fetch_today_data(today):
     log("233乐园没有可用的今天文章，改试荣耀")
     honor_url = discover_honor_article(m, d)
     if not honor_url:
-        log("九游、233乐园和荣耀都没有今天的攻略文章，用国服排期补落石")
+        log("九游、233乐园和荣耀都没有今天的攻略文章，整页待更新")
         return _no_article_data(today), None, None
     log(f"找到今天的文章（荣耀）：{honor_url}")
     data, html = _parse_honor_article(honor_url, today)
     if data is None:
-        log("荣耀文章解析失败或日期不对，用国服排期补落石")
+        log("荣耀文章解析失败或日期不对，整页待更新")
         return _no_article_data(today), None, None
     return _apply_shard_schedule(data, today), honor_url, html
 
