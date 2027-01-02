@@ -358,8 +358,9 @@ def parse_shard(section):
 #   上半月（1-15 日）：黑石在周二；红石在周六、周日；周一、三、四、五无落石。
 #   下半月（16-31 日）：黑石在周三；红石在周五、周日；周一、二、四、六无落石。
 #   每天三波，时间均为北京时间。
-# 地图轮换：暮土 -> 禁阁 -> 雨林 -> 霞谷 -> 云野，每月从头开始，
-#   每月第一个落石日是暮土，之后每过一个落石日进一位（不按日历天数）。
+# 地图不推算：曾按暮土->禁阁->雨林->霞谷->云野轮换、每月从头算，
+#   2027-01-02 推算成暮土被 Reed 指出不对。没有已公布日历时只写
+#   类型+时间，地点写「地点待更新」，等当天文章确认精确落点。
 # 注意：tholeskygl 的 12 月排期图（Instagram/Facebook）是国际服的，
 #   和国服规则大面积对不上，绝不能用。
 # 具体落点只知道 2026-12-01 一个（暮土破碎神庙），其余日期只写地图名，
@@ -407,7 +408,8 @@ def netease_shard_for_date(d):
     返回 None=当天无落石；dict=落石，格式和 parse_shard 一致
     （{"location": ..., "kind": "红石"|"黑石", "times": ["07:08–08:00", ...]}，
     时间里的连接符是 en dash，和 parse_shard 的格式一致）。
-    地图只写中文名；2026 年 12 月用已公布日历的精确地点，其他月份用轮换推算。"""
+    2026 年 12 月用已公布日历的精确地点；其他月份不推算地图，
+    地点写「地点待更新」，等当天文章确认。"""
     table = _NETEASE_FIRST_HALF if d.day <= 15 else _NETEASE_SECOND_HALF
     entry = table.get(d.weekday())
     if entry is None:
@@ -418,16 +420,9 @@ def netease_shard_for_date(d):
     if key in _NETEASE_DEC_2026:
         location = _NETEASE_DEC_2026[key]
     else:
-        # 数本月到今天为止的落石日，定地图（每月第一个落石日是暮土）
-        count = 0
-        cur = d.replace(day=1)
-        while cur <= d:
-            t = _NETEASE_FIRST_HALF if cur.day <= 15 else _NETEASE_SECOND_HALF
-            if cur.weekday() in t:
-                count += 1
-            cur += timedelta(days=1)
-        realm = NETEASE_REALM_CYCLE[(count - 1) % len(NETEASE_REALM_CYCLE)]
-        location = realm
+        # 没有已公布日历的月份不推算地图：2027-01-02 按轮换推算写了暮土，
+        # 实际不对（Reed 指出）。只写类型和时间，地点等当天文章确认。
+        location = "地点待更新"
     return {
         "location": location,
         "kind": kind,
